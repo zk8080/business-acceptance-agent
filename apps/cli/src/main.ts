@@ -11,33 +11,84 @@ async function main(): Promise<void> {
   try {
     switch (command) {
       case "health": {
-        const health = await client.health();
-        console.log(JSON.stringify(health, null, 2));
+        console.log(JSON.stringify(await client.health(), null, 2));
         break;
       }
       case "session": {
-        const session = await client.getSession();
-        console.log(JSON.stringify(session, null, 2));
+        console.log(JSON.stringify(await client.getSession(), null, 2));
         break;
       }
       case "cases": {
-        const cases = await client.listCases();
-        console.log(JSON.stringify(cases, null, 2));
+        console.log(JSON.stringify(await client.listCases(), null, 2));
+        break;
+      }
+      case "case": {
+        const id = args[1];
+        if (!id) {
+          console.error("Usage: baa case <id>");
+          process.exitCode = 1;
+          break;
+        }
+        console.log(JSON.stringify(await client.getCase(id), null, 2));
         break;
       }
       case "suites": {
-        const suites = await client.listSuites();
-        console.log(JSON.stringify(suites, null, 2));
+        console.log(JSON.stringify(await client.listSuites(), null, 2));
         break;
       }
       case "runs": {
-        const runs = await client.listRuns();
-        console.log(JSON.stringify(runs, null, 2));
+        console.log(JSON.stringify(await client.listRuns(), null, 2));
+        break;
+      }
+      case "run": {
+        // baa run case <id>  |  baa run --case <id>
+        let targetType: "case" | "suite" | undefined;
+        let targetId: string | undefined;
+        if (args[1] === "case" || args[1] === "suite") {
+          targetType = args[1];
+          targetId = args[2];
+        } else if (args[1]?.startsWith("--")) {
+          console.error("Usage: baa run case <id> | baa run suite <id>");
+          process.exitCode = 1;
+          break;
+        } else {
+          targetType = "case";
+          targetId = args[1];
+        }
+        if (!targetType || !targetId) {
+          console.error("Usage: baa run case <id> | baa run suite <id>");
+          process.exitCode = 1;
+          break;
+        }
+        const created = await client.createRun({
+          targetType,
+          targetId,
+          trigger: "cli",
+        });
+        console.log(JSON.stringify(created, null, 2));
+        // poll job
+        for (let i = 0; i < 120; i++) {
+          const job = await client.getJob(created.jobId);
+          if (
+            job.status === "succeeded" ||
+            job.status === "failed" ||
+            job.status === "aborted"
+          ) {
+            console.log(JSON.stringify(job, null, 2));
+            if (job.runId) {
+              console.log(
+                JSON.stringify(await client.getRun(String(job.runId)), null, 2),
+              );
+            }
+            if (job.status !== "succeeded") process.exitCode = 1;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
         break;
       }
       case "settings": {
-        const settings = await client.getSettings();
-        console.log(JSON.stringify(settings, null, 2));
+        console.log(JSON.stringify(await client.getSettings(), null, 2));
         break;
       }
       case "help":
@@ -45,20 +96,20 @@ async function main(): Promise<void> {
         console.log(`baa — Business Acceptance Agent CLI
 
 Usage:
-  baa health      Ping daemon
-  baa session     Session ready status
-  baa cases       List cases
-  baa suites      List suites
-  baa runs        List runs
-  baa settings    Public settings
+  baa health
+  baa session
+  baa cases
+  baa case <id>
+  baa suites
+  baa runs
+  baa run case <id>
+  baa run suite <id>
+  baa settings
   baa help
 
-Daemon base URL: ${config.baseUrl}
-(set BAA_HOST / BAA_PORT to change)
+Daemon: ${config.baseUrl}
 `);
-        if (command !== "help") {
-          process.exitCode = 1;
-        }
+        if (command !== "help") process.exitCode = 1;
       }
     }
   } catch (err) {

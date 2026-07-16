@@ -26,8 +26,11 @@ export class StubUiDriver implements UiDriver {
     throw new Error("UiDriver not implemented: Midscene wiring pending");
   }
 
-  async wait(_params: WaitParams): Promise<void> {
-    /* no-op for scaffold */
+  async wait(params: WaitParams): Promise<void> {
+    const ms = params.ms ?? 0;
+    if (ms > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(ms, 30_000)));
+    }
   }
 
   async screenshot(_label?: string): Promise<string | null> {

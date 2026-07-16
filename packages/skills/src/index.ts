@@ -1,1 +1,17 @@
-export { sessionReady, type SessionReadyInput, type SessionReadyResult } from "./session-ready.js";
+export {
+  sessionReady,
+  type SessionReadyInput,
+  type SessionReadyResult,
+} from "./session-ready.js";
+export {
+  verifyCase,
+  type VerifyCaseOptions,
+  type VerifyCaseResult,
+  type VerifyCaseStepEvent,
+} from "./verify-case.js";
+export {
+  verifySuite,
+  type SuiteCaseInput,
+  type VerifySuiteCaseEvent,
+  type VerifySuiteResult,
+} from "./verify-suite.js";

@@ -1,12 +1,21 @@
 import { loadConfig, type BaaConfig } from "@baa/config";
-import { createAppServices, type AppServices } from "@baa/core";
+import {
+  createAppServices,
+  createJobWorker,
+  type AppServices,
+  type JobWorker,
+} from "@baa/core";
 import {
   bootstrapDataLayer,
   createRepos,
   type AppRepos,
   type SqliteDb,
 } from "@baa/data";
-import { CdpAttachProvider, StubUiDriver } from "@baa/drivers";
+import {
+  CdpAttachProvider,
+  NoopUiDriver,
+  StubUiDriver,
+} from "@baa/drivers";
 import { createBrowserTools, createUiTools } from "@baa/tools";
 
 export interface DaemonContext {
@@ -16,6 +25,7 @@ export interface DaemonContext {
   services: AppServices;
   migrationsApplied: string[];
   session: CdpAttachProvider;
+  worker: JobWorker;
 }
 
 export async function createDaemonContext(
@@ -26,12 +36,32 @@ export async function createDaemonContext(
   const repos = createRepos(db);
 
   const session = new CdpAttachProvider();
-  const uiDriver = new StubUiDriver();
+  const stubUi = new StubUiDriver();
+  const noopUi = new NoopUiDriver();
   const browser = createBrowserTools(session);
-  // Ui tools constructed at composition root for later execute pipeline wiring.
-  createUiTools(uiDriver);
+
+  const resolveUi = async () => {
+    const mode =
+      (await repos.settings.get("ui_driver_mode")) ??
+      process.env.BAA_UI_DRIVER ??
+      "stub";
+    return createUiTools(mode === "noop" ? noopUi : stubUi);
+  };
 
   await seedDefaults(repos);
+
+  const pipelineDeps = {
+    settings: repos.settings,
+    cases: repos.cases,
+    suites: repos.suites,
+    jobs: repos.jobs,
+    runs: repos.runs,
+    browser,
+    resolveUi,
+    artifactsDir: config.artifactsDir,
+  };
+
+  const worker = createJobWorker(repos.jobs, pipelineDeps);
 
   const services = createAppServices({
     settings: repos.settings,
@@ -40,6 +70,9 @@ export async function createDaemonContext(
     jobs: repos.jobs,
     runs: repos.runs,
     browser,
+    ui: await resolveUi(),
+    artifactsDir: config.artifactsDir,
+    worker,
   });
 
   return {
@@ -49,6 +82,7 @@ export async function createDaemonContext(
     services,
     migrationsApplied,
     session,
+    worker,
   };
 }
 
@@ -60,5 +94,14 @@ async function seedDefaults(repos: AppRepos): Promise<void> {
   const onFail = await repos.settings.get("on_case_fail_default");
   if (!onFail) {
     await repos.settings.set("on_case_fail_default", "continue");
+  }
+  const uiMode = await repos.settings.get("ui_driver_mode");
+  if (!uiMode) {
+    // Default noop so Case→Run pipeline is usable before Midscene lands.
+    // Switch to stub when validating "must fail without real UI".
+    await repos.settings.set(
+      "ui_driver_mode",
+      process.env.BAA_UI_DRIVER === "stub" ? "stub" : "noop",
+    );
   }
 }

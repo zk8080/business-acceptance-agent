@@ -8,6 +8,12 @@ export {
   type CaseYaml,
 } from "./case.js";
 export {
+  parseCaseYaml,
+  stepPayloadOf,
+  stepTypeOf,
+  type ParseCaseYamlResult,
+} from "./parse-case.js";
+export {
   OnCaseFailSchema,
   SuiteStatusSchema,
   type OnCaseFail,
@@ -24,7 +30,11 @@ export {
   PageInfoSchema,
   SessionStatusSchema,
   UpdateSettingsSchema,
+  UpsertCaseSchema,
+  CreateRunSchema,
   type HealthResponse,
   type SessionStatus,
   type UpdateSettings,
+  type UpsertCase,
+  type CreateRun,
 } from "./api.js";

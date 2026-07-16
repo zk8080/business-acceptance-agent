@@ -5,13 +5,14 @@ import { createHttpApp } from "./app.js";
 async function main(): Promise<void> {
   const ctx = await createDaemonContext();
 
-  // Abort any interrupted jobs from previous process
   const aborted = await ctx.repos.runs.abortRunning(
     "Daemon restarted; previous run aborted",
   );
   if (aborted > 0) {
     console.log(`[baa] aborted ${aborted} interrupted run(s)`);
   }
+
+  ctx.worker.start();
 
   const app = createHttpApp(ctx);
   const { host, port, dataDir, dbPath } = ctx.config;
@@ -38,6 +39,14 @@ async function main(): Promise<void> {
       );
     },
   );
+
+  const shutdown = () => {
+    console.log("[baa] shutting down…");
+    ctx.worker.stop();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 main().catch((err) => {

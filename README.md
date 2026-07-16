@@ -64,6 +64,20 @@ pnpm baa -- session
 
 未配置业务页规则时：可连接 CDP 并列出标签，但 `ready` 仍为 false（避免误判已在业务系统）。
 
+### Case 与执行
+
+```bash
+# 创建/更新用例见操作台「用例资产」，或 API POST /api/cases
+# 运行单 case
+pnpm baa -- run case <caseId>
+
+# UI Driver：设置里 ui_driver_mode
+# - noop：流水线干跑（Midscene 接入前验证 Job/Run）
+# - stub：act/assert 明确失败（占位）
+```
+
+执行门禁：`session.ready` 通过后才跑 steps；同时仅 1 个 execute job。
+
 ## 数据目录
 
 默认 `./data`（可用 `BAA_DATA_DIR` 覆盖）：

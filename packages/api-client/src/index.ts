@@ -1,7 +1,9 @@
 import type {
+  CreateRun,
   HealthResponse,
   SessionStatus,
   UpdateSettings,
+  UpsertCase,
 } from "@baa/schema";
 import { ErrorCode } from "@baa/schema";
 
@@ -69,11 +71,48 @@ export function createClient(options: BaaClientOptions) {
     listCases(): Promise<{ items: unknown[] }> {
       return request("/api/cases");
     },
+    getCase(id: string): Promise<Record<string, unknown>> {
+      return request(`/api/cases/${encodeURIComponent(id)}`);
+    },
+    createCase(body: UpsertCase): Promise<Record<string, unknown>> {
+      return request("/api/cases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    },
+    updateCase(id: string, body: UpsertCase): Promise<Record<string, unknown>> {
+      return request(`/api/cases/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    },
+    deleteCase(id: string): Promise<{ ok: boolean }> {
+      return request(`/api/cases/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
     listSuites(): Promise<{ items: unknown[] }> {
       return request("/api/suites");
     },
     listRuns(): Promise<{ items: unknown[] }> {
       return request("/api/runs");
+    },
+    getRun(id: string): Promise<Record<string, unknown>> {
+      return request(`/api/runs/${encodeURIComponent(id)}`);
+    },
+    createRun(
+      body: CreateRun,
+    ): Promise<{ jobId: string; runId: string | null }> {
+      return request("/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    },
+    getJob(id: string): Promise<Record<string, unknown>> {
+      return request(`/api/jobs/${encodeURIComponent(id)}`);
     },
     getSettings(): Promise<Record<string, unknown>> {
       return request("/api/settings");

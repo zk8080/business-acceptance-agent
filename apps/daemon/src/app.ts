@@ -1,10 +1,21 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { DomainError } from "@baa/core";
-import { UpdateSettingsSchema } from "@baa/schema";
+import {
+  CreateRunSchema,
+  UpdateSettingsSchema,
+  UpsertCaseSchema,
+} from "@baa/schema";
 import type { DaemonContext } from "./composition.js";
 
 const VERSION = "0.1.0";
+
+function statusOf(err: DomainError): 400 | 404 | 409 | 500 {
+  if (err.httpStatus === 404) return 404;
+  if (err.httpStatus === 409) return 409;
+  if (err.httpStatus >= 500) return 500;
+  return 400;
+}
 
 export function createHttpApp(ctx: DaemonContext): Hono {
   const app = new Hono();
@@ -21,7 +32,7 @@ export function createHttpApp(ctx: DaemonContext): Hono {
     if (err instanceof DomainError) {
       return c.json(
         { error: err.message, code: err.code },
-        err.httpStatus as 400,
+        statusOf(err),
       );
     }
     console.error(err);
@@ -49,6 +60,48 @@ export function createHttpApp(ctx: DaemonContext): Hono {
     return c.json({ items });
   });
 
+  app.get("/api/cases/:id", async (c) => {
+    const item = await ctx.services.getCase(c.req.param("id"));
+    return c.json(item);
+  });
+
+  app.post("/api/cases", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = UpsertCaseSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const item = await ctx.services.createCase(parsed.data);
+    return c.json(item, 201);
+  });
+
+  app.put("/api/cases/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = UpsertCaseSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const item = await ctx.services.updateCase(c.req.param("id"), parsed.data);
+    return c.json(item);
+  });
+
+  app.delete("/api/cases/:id", async (c) => {
+    await ctx.services.deleteCase(c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
   app.get("/api/suites", async (c) => {
     const items = await ctx.services.listSuites();
     return c.json({ items });
@@ -57,6 +110,35 @@ export function createHttpApp(ctx: DaemonContext): Hono {
   app.get("/api/runs", async (c) => {
     const items = await ctx.services.listRuns();
     return c.json({ items });
+  });
+
+  app.get("/api/runs/:id", async (c) => {
+    const item = await ctx.services.getRun(c.req.param("id"));
+    return c.json(item);
+  });
+
+  app.post("/api/runs", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = CreateRunSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const result = await ctx.services.createRun({
+      ...parsed.data,
+      trigger: parsed.data.trigger ?? "web",
+    });
+    return c.json(result, 202);
+  });
+
+  app.get("/api/jobs/:id", async (c) => {
+    const item = await ctx.services.getJob(c.req.param("id"));
+    return c.json(item);
   });
 
   app.get("/api/settings", async (c) => {

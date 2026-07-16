@@ -36,6 +36,28 @@ export const UpdateSettingsSchema = z.object({
     })
     .optional(),
   on_case_fail_default: z.enum(["continue", "stop"]).optional(),
+  /** stub = real path pending Midscene (fails act/assert); noop = pipeline dry-run */
+  ui_driver_mode: z.enum(["stub", "noop"]).optional(),
 });
 
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;
+
+export const UpsertCaseSchema = z.object({
+  yamlBody: z.string().min(1),
+  status: z.enum(["draft", "active", "archived"]).optional(),
+  sourceType: z.enum(["manual", "paste", "jira_test_case"]).optional(),
+  sourceRef: z.string().nullable().optional(),
+  sourceUrl: z.string().nullable().optional(),
+});
+
+export type UpsertCase = z.infer<typeof UpsertCaseSchema>;
+
+export const CreateRunSchema = z.object({
+  targetType: z.enum(["case", "suite"]),
+  targetId: z.string().min(1),
+  trigger: z.enum(["web", "cli", "api"]).optional(),
+  /** When true, use NoopUiDriver path if configured — reserved; prefer settings ui_driver_mode */
+  dryRun: z.boolean().optional(),
+});
+
+export type CreateRun = z.infer<typeof CreateRunSchema>;

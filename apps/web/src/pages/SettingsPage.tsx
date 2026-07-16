@@ -6,6 +6,7 @@ export function SettingsPage() {
   const [urlIncludes, setUrlIncludes] = useState("");
   const [titleIncludes, setTitleIncludes] = useState("");
   const [onCaseFail, setOnCaseFail] = useState<"continue" | "stop">("continue");
+  const [uiDriverMode, setUiDriverMode] = useState<"stub" | "noop">("noop");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -17,6 +18,9 @@ export function SettingsPage() {
         if (typeof s.cdp_url === "string") setCdpUrl(s.cdp_url);
         if (s.on_case_fail_default === "stop" || s.on_case_fail_default === "continue") {
           setOnCaseFail(s.on_case_fail_default);
+        }
+        if (s.ui_driver_mode === "stub" || s.ui_driver_mode === "noop") {
+          setUiDriverMode(s.ui_driver_mode);
         }
         const bp = s.business_page as
           | { urlIncludes?: string[]; titleIncludes?: string[] }
@@ -50,6 +54,7 @@ export function SettingsPage() {
           titleIncludes: split(titleIncludes),
         },
         on_case_fail_default: onCaseFail,
+        ui_driver_mode: uiDriverMode,
       });
       setMessage("已保存。请回到总览「检测会话」。");
     } catch (err) {
@@ -125,6 +130,25 @@ export function SettingsPage() {
           >
             <option value="continue">continue</option>
             <option value="stop">stop</option>
+          </select>
+        </label>
+
+        <label>
+          <div>
+            <strong>UI Driver 模式</strong>
+            <span className="muted">
+              （noop=流水线干跑；stub=未接 Midscene 时 act/assert 会失败）
+            </span>
+          </div>
+          <select
+            value={uiDriverMode}
+            onChange={(e) =>
+              setUiDriverMode(e.target.value as "stub" | "noop")
+            }
+            style={{ marginTop: "0.35rem", padding: "0.45rem" }}
+          >
+            <option value="noop">noop（推荐当前阶段）</option>
+            <option value="stub">stub</option>
           </select>
         </label>
 

@@ -41,12 +41,12 @@ export function OverviewPage() {
     <div className="stack">
       <div>
         <h1>总览</h1>
-        <p className="lead">确认会话与 daemon 状态，再去跑套件。</p>
+        <p className="lead">确认 CDP 会话与业务页是否就绪，再去跑套件。</p>
       </div>
 
       <div>
         <button className="primary" type="button" onClick={() => void refresh()}>
-          {loading ? "刷新中…" : "刷新状态"}
+          {loading ? "检测中…" : "检测会话"}
         </button>
       </div>
 
@@ -71,14 +71,28 @@ export function OverviewPage() {
           <h2>业务会话</h2>
           {session ? (
             <>
-              <span className={`badge ${session.ready ? "ok" : "bad"}`}>
-                {session.ready ? "ready" : "not ready"}
-              </span>
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                <span className={`badge ${session.connected ? "ok" : "bad"}`}>
+                  {session.connected ? "CDP 已连接" : "CDP 未连接"}
+                </span>
+                <span className={`badge ${session.ready ? "ok" : "bad"}`}>
+                  {session.ready ? "ready" : "not ready"}
+                </span>
+              </div>
               <p className="muted" style={{ marginTop: "0.75rem" }}>
                 CDP: {session.cdpUrl ?? "—"}
               </p>
+              {session.url ? (
+                <p className="muted">
+                  当前页: {session.title || "(no title)"}
+                  <br />
+                  <span style={{ wordBreak: "break-all" }}>{session.url}</span>
+                </p>
+              ) : null}
               {session.reason ? (
-                <p className="muted">{session.reason}</p>
+                <p className="muted" style={{ whiteSpace: "pre-wrap" }}>
+                  {session.reason}
+                </p>
               ) : null}
             </>
           ) : (
@@ -89,13 +103,29 @@ export function OverviewPage() {
         <section className="card">
           <h2>主路径</h2>
           <ol style={{ margin: 0, paddingLeft: "1.1rem" }}>
-            <li>启动带调试端口的 Chrome 并登录业务系统</li>
-            <li>确认会话 ready</li>
-            <li>在「用例资产」维护 case/suite</li>
-            <li>运行并在「运行记录」查看报告</li>
+            <li>独立用户目录启动 Chrome（远程调试端口）</li>
+            <li>登录并打开目标业务系统</li>
+            <li>在「设置」配置 CDP 与 business_page 匹配</li>
+            <li>点「检测会话」至 ready</li>
           </ol>
         </section>
       </div>
+
+      {session?.pages && session.pages.length > 0 ? (
+        <section className="card">
+          <h2>浏览器标签页（{session.pages.length}）</h2>
+          <ul className="list">
+            {session.pages.map((p) => (
+              <li key={p.index}>
+                <strong>[{p.index}]</strong> {p.title || "(no title)"}
+                <div className="muted" style={{ wordBreak: "break-all" }}>
+                  {p.url}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

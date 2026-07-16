@@ -11,10 +11,13 @@ export interface SelectPageCriteria {
 
 export interface SessionStatusResult {
   ready: boolean;
+  /** CDP connection established (may still be not ready for business page). */
+  connected?: boolean;
   cdpUrl?: string;
   url?: string;
   title?: string;
   reason?: string;
+  pages?: PageInfo[];
 }
 
 export interface SessionProvider {

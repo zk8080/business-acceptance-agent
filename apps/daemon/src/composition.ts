@@ -6,7 +6,7 @@ import {
   type AppRepos,
   type SqliteDb,
 } from "@baa/data";
-import { NotAttachedSessionProvider, StubUiDriver } from "@baa/drivers";
+import { CdpAttachProvider, StubUiDriver } from "@baa/drivers";
 import { createBrowserTools, createUiTools } from "@baa/tools";
 
 export interface DaemonContext {
@@ -15,6 +15,7 @@ export interface DaemonContext {
   repos: AppRepos;
   services: AppServices;
   migrationsApplied: string[];
+  session: CdpAttachProvider;
 }
 
 export async function createDaemonContext(
@@ -24,10 +25,10 @@ export async function createDaemonContext(
   const { db, migrationsApplied } = bootstrapDataLayer(config);
   const repos = createRepos(db);
 
-  const session = new NotAttachedSessionProvider();
+  const session = new CdpAttachProvider();
   const uiDriver = new StubUiDriver();
   const browser = createBrowserTools(session);
-  // Keep ui tools constructed at composition root for later execute pipeline wiring.
+  // Ui tools constructed at composition root for later execute pipeline wiring.
   createUiTools(uiDriver);
 
   await seedDefaults(repos);
@@ -47,6 +48,7 @@ export async function createDaemonContext(
     repos,
     services,
     migrationsApplied,
+    session,
   };
 }
 

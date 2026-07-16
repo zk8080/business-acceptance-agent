@@ -14,22 +14,70 @@ export interface SessionReadyResult {
   errorCode?: string;
 }
 
+function hasCriteria(input: SessionReadyInput): boolean {
+  const urls = (input.urlIncludes ?? []).filter((s) => s.trim());
+  const titles = (input.titleIncludes ?? []).filter((s) => s.trim());
+  return urls.length > 0 || titles.length > 0;
+}
+
 /**
- * Playbook: attach → (optional select_page) → status.
- * Real select_page wiring activates once CDP provider is implemented.
+ * Playbook: attach → select_page (when criteria present) → status.
  */
 export async function sessionReady(
   browser: BrowserTools,
   input: SessionReadyInput,
 ): Promise<SessionReadyResult> {
-  await browser.attach(input.cdpUrl);
-  const status = await browser.status();
-  if (!status.ready) {
+  try {
+    await browser.attach(input.cdpUrl);
+
+    if (hasCriteria(input)) {
+      try {
+        await browser.selectPage({
+          urlIncludes: input.urlIncludes,
+          titleIncludes: input.titleIncludes,
+        });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        let pages: SessionStatusResult["pages"];
+        try {
+          pages = await browser.listPages();
+        } catch {
+          pages = undefined;
+        }
+        return {
+          ok: false,
+          errorCode: ErrorCode.SESSION_NOT_READY,
+          status: {
+            ready: false,
+            connected: true,
+            cdpUrl: input.cdpUrl,
+            reason,
+            pages,
+          },
+        };
+      }
+    }
+
+    const status = await browser.status();
+    if (!status.ready) {
+      return {
+        ok: false,
+        status,
+        errorCode: ErrorCode.SESSION_NOT_READY,
+      };
+    }
+    return { ok: true, status };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
-      status,
       errorCode: ErrorCode.SESSION_NOT_READY,
+      status: {
+        ready: false,
+        connected: false,
+        cdpUrl: input.cdpUrl,
+        reason,
+      },
     };
   }
-  return { ok: true, status };
 }

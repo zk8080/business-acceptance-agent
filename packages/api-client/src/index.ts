@@ -1,4 +1,8 @@
-import type { HealthResponse, SessionStatus } from "@baa/schema";
+import type {
+  HealthResponse,
+  SessionStatus,
+  UpdateSettings,
+} from "@baa/schema";
 import { ErrorCode } from "@baa/schema";
 
 export interface BaaClientOptions {
@@ -73,6 +77,13 @@ export function createClient(options: BaaClientOptions) {
     },
     getSettings(): Promise<Record<string, unknown>> {
       return request("/api/settings");
+    },
+    updateSettings(body: UpdateSettings): Promise<Record<string, unknown>> {
+      return request("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
     },
   };
 }

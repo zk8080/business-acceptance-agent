@@ -5,9 +5,11 @@ import type {
   SettingsRepo,
   SuiteRepo,
 } from "@baa/ports";
-import type { SessionStatus } from "@baa/schema";
+import type { SessionStatus, UpdateSettings } from "@baa/schema";
 import { sessionReady } from "@baa/skills";
 import type { BrowserTools } from "@baa/tools";
+import { DomainError } from "./errors.js";
+import { ErrorCode } from "@baa/schema";
 
 export interface AppContext {
   settings: SettingsRepo;
@@ -49,7 +51,24 @@ export interface AppServices {
       finishedAt: string | null;
     }[]
   >;
-  getSettingsPublic(): Promise<Record<string, string | boolean | null>>;
+  getSettingsPublic(): Promise<Record<string, string | boolean | object | null>>;
+  updateSettings(input: UpdateSettings): Promise<Record<string, string | boolean | object | null>>;
+}
+
+async function readBusinessPage(settings: SettingsRepo): Promise<{
+  urlIncludes?: string[];
+  titleIncludes?: string[];
+}> {
+  const businessRaw = await settings.get("business_page");
+  if (!businessRaw) return {};
+  try {
+    return JSON.parse(businessRaw) as {
+      urlIncludes?: string[];
+      titleIncludes?: string[];
+    };
+  } catch {
+    return {};
+  }
 }
 
 export function createAppServices(ctx: AppContext): AppServices {
@@ -57,21 +76,9 @@ export function createAppServices(ctx: AppContext): AppServices {
     async getSessionStatus() {
       const cdpUrl =
         (await ctx.settings.get("cdp_url")) ?? "http://127.0.0.1:9222";
-      const businessRaw = await ctx.settings.get("business_page");
-      let urlIncludes: string[] | undefined;
-      let titleIncludes: string[] | undefined;
-      if (businessRaw) {
-        try {
-          const parsed = JSON.parse(businessRaw) as {
-            urlIncludes?: string[];
-            titleIncludes?: string[];
-          };
-          urlIncludes = parsed.urlIncludes;
-          titleIncludes = parsed.titleIncludes;
-        } catch {
-          /* ignore invalid settings json */
-        }
-      }
+      const { urlIncludes, titleIncludes } = await readBusinessPage(
+        ctx.settings,
+      );
 
       const result = await sessionReady(ctx.browser, {
         cdpUrl,
@@ -81,10 +88,12 @@ export function createAppServices(ctx: AppContext): AppServices {
 
       return {
         ready: result.ok,
+        connected: result.status.connected,
         cdpUrl: result.status.cdpUrl ?? cdpUrl,
         url: result.status.url,
         title: result.status.title,
         reason: result.status.reason,
+        pages: result.status.pages,
       };
     },
 
@@ -125,14 +134,55 @@ export function createAppServices(ctx: AppContext): AppServices {
 
     async getSettingsPublic() {
       const all = await ctx.settings.getAll();
+      let business_page: object | null = null;
+      if (all.business_page) {
+        try {
+          business_page = JSON.parse(all.business_page) as object;
+        } catch {
+          business_page = { raw: all.business_page };
+        }
+      }
       return {
         cdp_url: all.cdp_url ?? null,
-        business_page: all.business_page ?? null,
+        business_page,
         on_case_fail_default: all.on_case_fail_default ?? "continue",
         midscene_configured: all.midscene_configured === "true",
         jira_configured: all.jira_configured === "true",
         generator_configured: all.generator_configured === "true",
       };
+    },
+
+    async updateSettings(input) {
+      if (
+        input.cdp_url === undefined &&
+        input.business_page === undefined &&
+        input.on_case_fail_default === undefined
+      ) {
+        throw new DomainError(
+          ErrorCode.VALIDATION_FAILED,
+          "No settings fields to update",
+          400,
+        );
+      }
+      if (input.cdp_url !== undefined) {
+        await ctx.settings.set("cdp_url", input.cdp_url.trim());
+      }
+      if (input.business_page !== undefined) {
+        await ctx.settings.set(
+          "business_page",
+          JSON.stringify({
+            urlIncludes: input.business_page.urlIncludes ?? [],
+            titleIncludes: input.business_page.titleIncludes ?? [],
+          }),
+        );
+      }
+      if (input.on_case_fail_default !== undefined) {
+        await ctx.settings.set(
+          "on_case_fail_default",
+          input.on_case_fail_default,
+        );
+      }
+      return this.getSettingsPublic();
     },
   };
 }

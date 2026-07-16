@@ -29,6 +29,7 @@ packages/
 ```bash
 pnpm install
 cp .env.example .env
+pnpm build   # packages 变更后需要
 
 # 终端 1：daemon
 pnpm dev:daemon
@@ -38,10 +39,30 @@ pnpm dev:web
 
 # CLI（需 daemon 已启动）
 pnpm baa -- health
+pnpm baa -- session
 ```
 
 默认 daemon：`http://127.0.0.1:7777`  
 操作台 dev：`http://127.0.0.1:5173`（代理到 daemon）
+
+### CDP 会话（session ready）
+
+1. 用**独立用户目录**启动带远程调试端口的 Chrome，例如：
+
+```bash
+# macOS 示例
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+  --remote-debugging-port=9222 \
+  --user-data-dir=/tmp/baa-chrome-profile
+```
+
+2. 在该窗口登录并打开**目标业务系统**页面。  
+3. 操作台「设置」中配置：
+   - `CDP URL`（默认 `http://127.0.0.1:9222`）
+   - `business_page.urlIncludes` / `titleIncludes`（用于选 tab 与 ready 判定）  
+4. 总览点「检测会话」→ `connected` + `ready`。
+
+未配置业务页规则时：可连接 CDP 并列出标签，但 `ready` 仍为 false（避免误判已在业务系统）。
 
 ## 数据目录
 

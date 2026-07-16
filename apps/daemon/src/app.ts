@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { DaemonContext } from "./composition.js";
 import { DomainError } from "@baa/core";
+import { UpdateSettingsSchema } from "@baa/schema";
+import type { DaemonContext } from "./composition.js";
 
 const VERSION = "0.1.0";
 
@@ -60,6 +61,22 @@ export function createHttpApp(ctx: DaemonContext): Hono {
 
   app.get("/api/settings", async (c) => {
     const settings = await ctx.services.getSettingsPublic();
+    return c.json(settings);
+  });
+
+  app.put("/api/settings", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = UpdateSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const settings = await ctx.services.updateSettings(parsed.data);
     return c.json(settings);
   });
 

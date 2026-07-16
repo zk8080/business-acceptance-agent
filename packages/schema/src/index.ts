@@ -21,7 +21,10 @@ export {
 } from "./run.js";
 export {
   HealthResponseSchema,
+  PageInfoSchema,
   SessionStatusSchema,
+  UpdateSettingsSchema,
   type HealthResponse,
   type SessionStatus,
+  type UpdateSettings,
 } from "./api.js";

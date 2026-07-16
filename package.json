@@ -1,0 +1,26 @@
+{
+  "name": "business-acceptance-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Business Acceptance Agent — local-first monorepo product",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "dev:daemon": "pnpm --filter @baa/daemon dev",
+    "dev:web": "pnpm --filter @baa/web dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "turbo run lint --continue",
+    "baa": "tsx apps/cli/src/main.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2",
+    "tsx": "^4.19.2",
+    "vitest": "^2.1.8"
+  }
+}

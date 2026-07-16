@@ -1,0 +1,80 @@
+import type { HealthResponse, SessionStatus } from "@baa/schema";
+import { ErrorCode } from "@baa/schema";
+
+export interface BaaClientOptions {
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+}
+
+export class BaaApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = "BaaApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function createClient(options: BaaClientOptions) {
+  const baseUrl = options.baseUrl.replace(/\/$/, "");
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetchImpl(`${baseUrl}${path}`, {
+        ...init,
+        headers: {
+          Accept: "application/json",
+          ...(init?.headers ?? {}),
+        },
+      });
+    } catch (err) {
+      throw new BaaApiError(
+        0,
+        err instanceof Error ? err.message : "Network error",
+        ErrorCode.DAEMON_UNAVAILABLE,
+      );
+    }
+
+    const text = await res.text();
+    const body = text ? (JSON.parse(text) as unknown) : null;
+
+    if (!res.ok) {
+      const errBody = body as { error?: string; code?: string } | null;
+      throw new BaaApiError(
+        res.status,
+        errBody?.error ?? res.statusText,
+        errBody?.code,
+      );
+    }
+
+    return body as T;
+  }
+
+  return {
+    health(): Promise<HealthResponse> {
+      return request("/api/health");
+    },
+    getSession(): Promise<SessionStatus> {
+      return request("/api/session");
+    },
+    listCases(): Promise<{ items: unknown[] }> {
+      return request("/api/cases");
+    },
+    listSuites(): Promise<{ items: unknown[] }> {
+      return request("/api/suites");
+    },
+    listRuns(): Promise<{ items: unknown[] }> {
+      return request("/api/runs");
+    },
+    getSettings(): Promise<Record<string, unknown>> {
+      return request("/api/settings");
+    },
+  };
+}
+
+export type BaaClient = ReturnType<typeof createClient>;

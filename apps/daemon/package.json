@@ -1,0 +1,31 @@
+{
+  "name": "@baa/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@baa/config": "workspace:*",
+    "@baa/core": "workspace:*",
+    "@baa/data": "workspace:*",
+    "@baa/drivers": "workspace:*",
+    "@baa/ports": "workspace:*",
+    "@baa/schema": "workspace:*",
+    "@baa/skills": "workspace:*",
+    "@baa/tools": "workspace:*",
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

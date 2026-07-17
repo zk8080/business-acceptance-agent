@@ -14,6 +14,18 @@ export {
   type ParseCaseYamlResult,
 } from "./parse-case.js";
 export {
+  caseYamlToForm,
+  caseYamlToYamlString,
+  emptyCaseForm,
+  formToCaseYaml,
+  formToYamlString,
+  importPlainTestCase,
+  suggestSlug,
+  type CaseFormModel,
+  type CaseFormStep,
+  type PlainImportResult,
+} from "./plain-case.js";
+export {
   OnCaseFailSchema,
   SuiteStatusSchema,
   type OnCaseFail,

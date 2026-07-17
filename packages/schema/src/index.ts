@@ -44,9 +44,12 @@ export {
   UpdateSettingsSchema,
   UpsertCaseSchema,
   CreateRunSchema,
+  GenerateCaseSchema,
   type HealthResponse,
   type SessionStatus,
   type UpdateSettings,
   type UpsertCase,
   type CreateRun,
+  type GenerateCaseRequest,
 } from "./api.js";
+

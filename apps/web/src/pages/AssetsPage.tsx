@@ -182,7 +182,7 @@ export function AssetsPage() {
     }
   }
 
-  function applyPaste() {
+  function applyPasteRules() {
     setError(null);
     setMessage(null);
     try {
@@ -190,16 +190,53 @@ export function AssetsPage() {
         name: form.name || undefined,
         slug: form.slug || undefined,
       });
-      // keep name if user already typed
       if (form.name.trim()) next.name = form.name.trim();
       if (slugTouched && form.slug.trim()) next.slug = form.slug.trim();
       setForm(next);
       setWarnings(w);
       setMode("simple");
-      setMessage("已识别为大白话步骤，请核对后点保存");
+      setMessage("已用规则解析填入表单，请核对后点保存");
       setYamlBody(formToYamlString(next));
     } catch (err) {
       setError(err instanceof Error ? err.message : "识别失败");
+    }
+  }
+
+  async function applyPasteLlm(saveAfter = false) {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setWarnings([]);
+    try {
+      const result = await api.generateCase({
+        plainText: pasteText,
+        name: form.name.trim() || undefined,
+        slug: slugTouched ? form.slug.trim() || undefined : undefined,
+        fallbackRules: true,
+        save: saveAfter,
+      });
+      setForm(result.form);
+      setYamlBody(result.yamlBody);
+      setWarnings(result.warnings);
+      setSlugTouched(true);
+      setMode("simple");
+      if (result.case?.id) {
+        setSelectedId(String(result.case.id));
+        await refresh();
+      }
+      const via =
+        result.source === "llm"
+          ? `LLM${result.model ? `（${result.model}）` : ""}`
+          : "规则回退";
+      setMessage(
+        saveAfter
+          ? `已用${via}生成并保存用例，可继续编辑或运行`
+          : `已用${via}生成，请核对表单后点保存`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "LLM 生成失败");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -336,7 +373,9 @@ export function AssetsPage() {
           {mode === "paste" ? (
             <div className="stack">
               <p className="muted">
-                直接粘贴 Jira/MCP 导出的步骤表，例如「步骤 1 / 步骤： / 期望结果：」。
+                粘贴 Jira/MCP/文档里的大白话步骤。推荐用{" "}
+                <strong>AI 生成</strong>
+                （需配置生成模型）；也可用规则解析做离线兜底。
               </p>
               <textarea
                 value={pasteText}
@@ -345,14 +384,31 @@ export function AssetsPage() {
                 placeholder={`步骤 1\n  - 步骤：用户有热线管理权限…\n  - 期望结果：（无）\n\n步骤 2\n  - 步骤：点击该条记录的流水号\n  - 期望结果：进入热线详情页`}
                 className="field-textarea mono"
               />
-              <button
-                type="button"
-                className="primary"
-                onClick={applyPaste}
-                disabled={!pasteText.trim()}
-              >
-                识别并填入表单
-              </button>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void applyPasteLlm(false)}
+                  disabled={busy || !pasteText.trim()}
+                >
+                  {busy ? "生成中…" : "AI 生成到表单"}
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void applyPasteLlm(true)}
+                  disabled={busy || !pasteText.trim()}
+                >
+                  AI 生成并保存
+                </button>
+                <button
+                  type="button"
+                  onClick={applyPasteRules}
+                  disabled={busy || !pasteText.trim()}
+                >
+                  仅规则解析
+                </button>
+              </div>
             </div>
           ) : null}
 

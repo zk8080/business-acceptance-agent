@@ -61,3 +61,16 @@ export const CreateRunSchema = z.object({
 });
 
 export type CreateRun = z.infer<typeof CreateRunSchema>;
+
+export const GenerateCaseSchema = z.object({
+  plainText: z.string().min(1),
+  name: z.string().optional(),
+  slug: z.string().optional(),
+  /** default true: fall back to rule parser if LLM missing/fails */
+  fallbackRules: z.boolean().optional(),
+  /** if true, also persist as a new case */
+  save: z.boolean().optional(),
+});
+
+export type GenerateCaseRequest = z.infer<typeof GenerateCaseSchema>;
+

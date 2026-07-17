@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { DomainError } from "@baa/core";
 import {
   CreateRunSchema,
+  GenerateCaseSchema,
   UpdateSettingsSchema,
   UpsertCaseSchema,
 } from "@baa/schema";
@@ -10,9 +11,10 @@ import type { DaemonContext } from "./composition.js";
 
 const VERSION = "0.1.0";
 
-function statusOf(err: DomainError): 400 | 404 | 409 | 500 {
+function statusOf(err: DomainError): 400 | 404 | 409 | 502 | 500 {
   if (err.httpStatus === 404) return 404;
   if (err.httpStatus === 409) return 409;
+  if (err.httpStatus === 502) return 502;
   if (err.httpStatus >= 500) return 500;
   return 400;
 }
@@ -100,6 +102,22 @@ export function createHttpApp(ctx: DaemonContext): Hono {
   app.delete("/api/cases/:id", async (c) => {
     await ctx.services.deleteCase(c.req.param("id"));
     return c.json({ ok: true });
+  });
+
+  app.post("/api/cases/generate", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = GenerateCaseSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const result = await ctx.services.generateCase(parsed.data);
+    return c.json(result);
   });
 
   app.get("/api/suites", async (c) => {

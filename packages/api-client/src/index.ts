@@ -1,5 +1,6 @@
 import type {
   CreateRun,
+  GenerateCaseRequest,
   HealthResponse,
   SessionStatus,
   UpdateSettings,
@@ -91,6 +92,25 @@ export function createClient(options: BaaClientOptions) {
     deleteCase(id: string): Promise<{ ok: boolean }> {
       return request(`/api/cases/${encodeURIComponent(id)}`, {
         method: "DELETE",
+      });
+    },
+    generateCase(body: GenerateCaseRequest): Promise<{
+      form: {
+        name: string;
+        slug: string;
+        preconditions: string[];
+        steps: { key: string; action: string; expected: string }[];
+      };
+      yamlBody: string;
+      warnings: string[];
+      source: "llm" | "rules";
+      model: string | null;
+      case?: Record<string, unknown>;
+    }> {
+      return request("/api/cases/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       });
     },
     listSuites(): Promise<{ items: unknown[] }> {

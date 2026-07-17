@@ -16,6 +16,10 @@ import {
   NoopUiDriver,
   StubUiDriver,
 } from "@baa/drivers";
+import {
+  createOpenAICompatibleClient,
+  loadGeneratorConfigFromEnv,
+} from "@baa/llm";
 import { createBrowserTools, createUiTools } from "@baa/tools";
 
 export interface DaemonContext {
@@ -50,6 +54,15 @@ export async function createDaemonContext(
 
   await seedDefaults(repos);
 
+  const llm = createOpenAICompatibleClient(loadGeneratorConfigFromEnv());
+  if (llm.configured) {
+    console.log(`[baa] generator model ready: ${llm.model}`);
+  } else {
+    console.log(
+      "[baa] generator model not configured (rule fallback enabled for generate API)",
+    );
+  }
+
   const pipelineDeps = {
     settings: repos.settings,
     cases: repos.cases,
@@ -73,6 +86,7 @@ export async function createDaemonContext(
     ui: await resolveUi(),
     artifactsDir: config.artifactsDir,
     worker,
+    llm,
   });
 
   return {
@@ -97,8 +111,6 @@ async function seedDefaults(repos: AppRepos): Promise<void> {
   }
   const uiMode = await repos.settings.get("ui_driver_mode");
   if (!uiMode) {
-    // Default noop so Case→Run pipeline is usable before Midscene lands.
-    // Switch to stub when validating "must fail without real UI".
     await repos.settings.set(
       "ui_driver_mode",
       process.env.BAA_UI_DRIVER === "stub" ? "stub" : "noop",

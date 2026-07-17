@@ -64,6 +64,25 @@ pnpm baa -- session
 
 未配置业务页规则时：可连接 CDP 并列出标签，但 `ready` 仍为 false（避免误判已在业务系统）。
 
+### LLM 生成用例（大白话 → 结构）
+
+在仓库根目录 `.env` 中配置（OpenAI 兼容接口）：
+
+```bash
+BAA_GENERATOR_BASE_URL=https://api.openai.com/v1
+BAA_GENERATOR_API_KEY=sk-...
+BAA_GENERATOR_MODEL=gpt-4o-mini
+```
+
+操作台「用例资产 → 粘贴大白话 → AI 生成到表单」。  
+未配置时 API 会**回退规则解析**（并在 warnings 中说明）。
+
+```bash
+curl -s -X POST http://127.0.0.1:7777/api/cases/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"plainText":"步骤1：点击提交\n期望：成功","fallbackRules":true}'
+```
+
 ### Case 与执行
 
 ```bash

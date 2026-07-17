@@ -11,12 +11,14 @@ import type {
 import {
   ErrorCode,
   parseCaseYaml,
+  type CaseFormModel,
   type CreateRun,
+  type GenerateCaseRequest,
   type SessionStatus,
   type UpdateSettings,
   type UpsertCase,
 } from "@baa/schema";
-import { sessionReady } from "@baa/skills";
+import { generateCaseFromPlain, sessionReady, type LlmComplete } from "@baa/skills";
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import type { JobWorker } from "./job-worker.js";
@@ -31,6 +33,7 @@ export interface AppContext {
   ui: UiTools;
   artifactsDir: string;
   worker: JobWorker;
+  llm: LlmComplete;
 }
 
 export interface CaseDetail {
@@ -131,6 +134,14 @@ export interface AppServices {
   updateSettings(
     input: UpdateSettings,
   ): Promise<Record<string, string | boolean | object | null>>;
+  generateCase(input: GenerateCaseRequest): Promise<{
+    form: CaseFormModel;
+    yamlBody: string;
+    warnings: string[];
+    source: "llm" | "rules";
+    model: string | null;
+    case?: CaseDetail;
+  }>;
 }
 
 function checksum(text: string): string {
@@ -453,8 +464,48 @@ export function createAppServices(ctx: AppContext): AppServices {
         ui_driver_mode: all.ui_driver_mode ?? "stub",
         midscene_configured: all.midscene_configured === "true",
         jira_configured: all.jira_configured === "true",
-        generator_configured: all.generator_configured === "true",
+        generator_configured: ctx.llm.configured,
+        generator_model: ctx.llm.model,
       };
+    },
+
+    async generateCase(input) {
+      try {
+        const result = await generateCaseFromPlain(ctx.llm, {
+          plainText: input.plainText,
+          name: input.name,
+          slug: input.slug,
+          fallbackRules: input.fallbackRules ?? true,
+        });
+
+        let saved: CaseDetail | undefined;
+        if (input.save) {
+          saved = await this.createCase({
+            yamlBody: result.yamlBody,
+            status: "active",
+            sourceType: "paste",
+          });
+        }
+
+        return {
+          form: result.form,
+          yamlBody: result.yamlBody,
+          warnings: result.warnings,
+          source: result.source,
+          model: result.model,
+          case: saved,
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message.includes("未配置生成模型")) {
+          throw new DomainError(
+            ErrorCode.GENERATOR_NOT_CONFIGURED,
+            message,
+            400,
+          );
+        }
+        throw new DomainError(ErrorCode.GENERATOR_FAILED, message, 502);
+      }
     },
 
     async updateSettings(input) {

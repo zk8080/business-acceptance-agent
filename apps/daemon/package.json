@@ -15,6 +15,7 @@
     "@baa/core": "workspace:*",
     "@baa/data": "workspace:*",
     "@baa/drivers": "workspace:*",
+    "@baa/llm": "workspace:*",
     "@baa/ports": "workspace:*",
     "@baa/schema": "workspace:*",
     "@baa/skills": "workspace:*",

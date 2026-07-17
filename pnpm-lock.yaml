@@ -60,6 +60,9 @@ importers:
       '@baa/drivers':
         specifier: workspace:*
         version: link:../../packages/drivers
+      '@baa/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@baa/ports':
         specifier: workspace:*
         version: link:../../packages/ports
@@ -175,6 +178,9 @@ importers:
         specifier: ^2.9.0
         version: 2.9.0
     devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
@@ -233,6 +239,18 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.1)
+
+  packages/llm:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)
 
   packages/ports:

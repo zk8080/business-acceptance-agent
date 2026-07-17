@@ -15,3 +15,10 @@ export {
   type VerifySuiteCaseEvent,
   type VerifySuiteResult,
 } from "./verify-suite.js";
+export {
+  generateCaseFromPlain,
+  type GenerateCaseInput,
+  type GenerateCaseResult,
+  type LlmComplete,
+} from "./generate-case.js";
+

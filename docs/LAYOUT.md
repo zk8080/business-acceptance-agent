@@ -1,8 +1,8 @@
 # 业务验收 Agent — 开仓目录与模块边界（Monorepo）
 
-> **配套：** `BUSINESS-ACCEPTANCE-AGENT.md` · `BUSINESS-ACCEPTANCE-AGENT-DATA.md`  
+> **配套：** `docs/SPEC.md` · `docs/DATA.md`  
 > **决策：** **开仓即严格 monorepo**，不采用「先单包、以后再拆」。后期扩展式偷懒视为 **基座成本债**，本文件不予采纳。  
-> **状态：** 讨论基线 v2  
+> **状态：** **已落地** monorepo v2（含 `@baa/llm`、工作台、Midscene）  
 
 ---
 
@@ -51,32 +51,34 @@ business-acceptance-agent/
 ├── package.json                 # private root：scripts 调 turbo
 ├── pnpm-workspace.yaml
 ├── turbo.json
-├── tsconfig.base.json           # 共享 compilerOptions
-├── .gitignore
-├── .npmrc                       # shamefully-hoist 等按需，慎用
+├── tsconfig.base.json
+├── PRODUCT.md                   # 产品人格 / UX 基调
 ├── README.md
 ├── docs/
-│   ├── SPEC.md                  # ← BUSINESS-ACCEPTANCE-AGENT.md
+│   ├── SPEC.md
 │   ├── DATA.md
-│   └── LAYOUT.md
+│   ├── LAYOUT.md
+│   └── WORKBENCH-MIDSCENE-CHANGEPLAN.md
 ├── db/
 │   └── migrations/
-│       └── 001_initial.sql      # 权威 SQL；@baa/data 加载
+│       ├── 001_initial.sql
+│       └── 002_case_meta.sql    # priority / summary / group_key
 │
 ├── apps/
-│   ├── daemon/                  # HTTP + JobWorker + 进程入口 serve
-│   ├── cli/                     # 薄客户端（HTTP）；可打包 bin
-│   └── web/                     # Vite + React 操作台
+│   ├── daemon/                  # HTTP + JobWorker + composition root
+│   ├── cli/                     # 薄客户端（HTTP）
+│   └── web/                     # Vite + React：工作台 / 用例 / 记录 / 会话 / 设置
 │
 └── packages/
     ├── schema/                  # @baa/schema   契约与校验（无 IO）
     ├── config/                  # @baa/config   环境/路径加载
-    ├── ports/                   # @baa/ports    Repository 等接口（无实现）
+    ├── ports/                   # @baa/ports    Repository / Session / UiDriver 接口
     ├── data/                    # @baa/data     SQLite + artifacts 实现
-    ├── drivers/                 # @baa/drivers  CDP / Midscene
-    ├── tools/                   # @baa/tools    browser/ui/report 门面
-    ├── skills/                  # @baa/skills   playbook
-    ├── core/                    # @baa/core     runtime / 应用服务
+    ├── drivers/                 # @baa/drivers  CDP attach、Chrome launch、Midscene/Noop/Stub
+    ├── tools/                   # @baa/tools    browser/ui 门面
+    ├── skills/                  # @baa/skills   session_ready / verify_* / generate
+    ├── core/                    # @baa/core     JobWorker / execute / workbench / services
+    ├── llm/                     # @baa/llm      OpenAI-compatible 生成客户端
     └── api-client/              # @baa/api-client  供 web + cli
 ```
 
@@ -107,9 +109,10 @@ business-acceptance-agent/
           ▲             │             ▼
     @baa/tools ─────────┴──────► apps/daemon
           ▲                         │
-    @baa/skills                     │ 依赖 core/skills/tools/data/…
+    @baa/skills                     │ 依赖 core/skills/tools/data/llm/…
           ▲                         │
     @baa/core ──────────────────────┘
+    @baa/llm  ──► schema/config（生成轨；由 daemon/core 注入）
 ```
 
 更直白的分层：
@@ -120,6 +123,7 @@ apps/cli  ──►  api-client ──► schema
 apps/daemon ──► core ──► skills ──► tools ──► drivers
                  │          │         │
                  ├─► data ──┘         │
+                 ├─► llm（generate）
                  ├─► ports ◄── data 实现
                  ├─► config
                  └─► schema
@@ -137,10 +141,11 @@ apps/daemon ──► core ──► skills ──► tools ──► drivers
 | `@baa/tools` | drivers, ports, schema, config | skills, apps, server 框架 |
 | `@baa/skills` | tools, ports, schema | apps, data 实现类（只依赖 ports 接口） |
 | `@baa/core` | skills, tools, ports, data*(见下), schema, config | apps 的 HTTP 框架细节 |
+| `@baa/llm` | schema, config（可选） | data, drivers, apps, skills |
 | `@baa/api-client` | schema | data, drivers, skills, core |
-| `apps/daemon` | core, skills, data, config, schema, tools/drivers 仅若 bootstrap 需要 | **禁止**依赖 `apps/web` |
+| `apps/daemon` | core, skills, data, config, schema, llm, tools/drivers 仅 bootstrap | **禁止**依赖 `apps/web` |
 | `apps/cli` | api-client, schema, config（读 base URL） | drivers, data, skills |
-| `apps/web` | api-client, schema（类型） | **任何** Node-only 包：data/drivers/tools/skills/core |
+| `apps/web` | api-client, schema（类型） | **任何** Node-only 包：data/drivers/tools/skills/core/llm |
 
 \* **`@baa/core` 与 `@baa/data`：**  
 推荐 core **只依赖 `@baa/ports`**，在 `apps/daemon` 组装注入 `Sqlite*Repo`。  
@@ -164,79 +169,82 @@ apps/daemon ──► core ──► skills ──► tools ──► drivers
 
 ### 5.1 `apps/daemon`（`@baa/daemon`）
 
-- **进程职责：** `baa serve` 等价物；HTTP API；**同进程 JobWorker**；打开 SQLite；注入 ports。  
-- **组合根（composition root）：** 唯一允许「把 SqliteRepo + MidsceneDriver 绑到 core」的地方。  
+- **进程职责：** HTTP API；**同进程 JobWorker**；打开 SQLite；注入 ports。  
+- **组合根：** 唯一允许「SqliteRepo + MidsceneUiDriver + LLM + Chrome launch」绑到 core 的地方。  
 - **不包含：** React；不实现 case 校验细节（走 schema/skills）。  
 
 ```text
 apps/daemon/src/
   main.ts                 # serve 入口
-  app.ts                  # http 装配
-  routes/
-  worker.ts               # 启动 JobWorker
-  composition.ts          # createAppContext()
+  app.ts                  # http 装配（含 /api/workbench、session/connect）
+  artifact-routes.ts      # /api/runs/:id/report 与 files/*
+  composition.ts          # createDaemonContext() / resolveUi
 ```
 
 ### 5.2 `apps/cli`（`@baa/cli`）
 
 - 解析 argv → `@baa/api-client` 调 daemon。  
 - **不**内嵌 Playwright/SQLite。  
-- 若 daemon 未启动：清晰报错（人话），M1 不暗中再起第二套执行引擎。  
-- `package.json` `bin`: `baa` → 本包（或 root 转发到本包）。
+- 若 daemon 未启动：清晰报错（人话），不暗中再起第二套执行引擎。  
 
 ### 5.3 `apps/web`（`@baa/web`）
 
-- Vite + React + Monaco。  
-- 页面：总览 / 资产 / 编辑器 / 运行 / 设置。  
-- **仅** `@baa/api-client` + `@baa/schema`（类型与共享常量）。  
+- Vite + React。  
+- 页面：**WorkbenchPage**（默认 `/`）、AssetsPage、RunsPage、OverviewPage（会话）、SettingsPage。  
+- **仅** `@baa/api-client` + `@baa/schema`（类型）。  
 
 ### 5.4 `packages/schema`（`@baa/schema`）
 
-- Case/Suite YAML 的 Zod（或等效）模型。  
-- API 请求/响应 DTO、错误码枚举（如 `EXECUTE_BUSY`、`SESSION_NOT_READY`）。  
+- Case/Suite YAML 的 Zod 模型。  
+- API DTO（settings、upsert case、generate、run、session）。  
 - **零 IO、零 Node 原生。** Web 可安全依赖。
 
 ### 5.5 `packages/ports`（`@baa/ports`）
 
-- `CaseRepo` / `SuiteRepo` / `JobRepo` / `RunRepo` / `SettingsRepo` 接口。  
-- `SessionProvider` / `UiDriver` **接口**也可放这里或 `drivers` 的 `ports` 子路径；**推荐端口集中在 ports，drivers 只实现。**  
+- `CaseRepo` / `SuiteRepo` / `JobRepo` / `RunRepo` / `SettingsRepo`。  
+- `SessionProvider` / `UiDriver` 接口；**drivers 只实现。**  
 
 ### 5.6 `packages/data`（`@baa/data`）
 
-- better-sqlite3 / 等价物；迁移执行；`Sqlite*Repo`。  
-- artifacts 目录创建与路径解析。  
-- 加载仓根 `db/migrations/*.sql`。  
+- better-sqlite3；迁移执行；`Sqlite*Repo`。  
+- artifacts 路径；加载仓根 `db/migrations/*.sql`（含 `002_case_meta`）。  
 
 ### 5.7 `packages/drivers`（`@baa/drivers`）
 
-- `CdpAttachProvider`、`MidsceneUiDriver`。  
-- 对外只暴露实现类 + 工厂；接口在 ports。  
+- `CdpAttachProvider`、`launchChromeWithCdp`、`MidsceneUiDriver`、Noop/Stub。  
+- Midscene 配置 resolve / 脱敏辅助。  
+- 接口在 ports。  
 
 ### 5.8 `packages/tools`（`@baa/tools`）
 
-- `browser.*` / `ui.*` / `report.*` 稳定函数。  
-- 依赖 drivers 实现（经注入更佳）与 ports。  
+- `browser.*` / `ui.*` 稳定函数。  
+- 依赖 drivers 实现（经注入）与 ports。  
 
 ### 5.9 `packages/skills`（`@baa/skills`）
 
-- `session_ready` / `verify_case` / `verify_suite` / `report`。  
+- `session_ready` / `verify_case` / `verify_suite` / `generate_case`。  
 - 固定 playbook；只依赖 tools + ports 类型。  
 
 ### 5.10 `packages/core`（`@baa/core`）
 
-- `JobWorker`、`ExecutePipeline`、Case/Suite/Run 应用服务。  
+- `JobWorker`、`ExecutePipeline`、应用服务、**`workbench` 聚合**。  
 - 领域错误。  
-- **不知道** Express/Fastify；由 daemon 调用。  
+- **不知道** HTTP 框架细节；由 daemon 调用。  
 
 ### 5.11 `packages/config`（`@baa/config`）
 
-- `BAA_DATA_DIR`、`BAA_HOST`/`PORT`、模型 env 是否配置等。  
+- `BAA_DATA_DIR`、`BAA_HOST`/`PORT` 等。  
 - 纯加载与默认值。  
 
-### 5.12 `packages/api-client`（`@baa/api-client`）
+### 5.12 `packages/llm`（`@baa/llm`）
 
-- `createClient({ baseUrl })`：session/cases/suites/runs/settings。  
-- 供 **web 与 cli 共用**，杜绝两套 fetch 封装。  
+- OpenAI-compatible 客户端；生成模型 resolve（settings > env）。  
+- **仅**供 daemon/core 注入生成轨；**不**被 web 依赖。  
+
+### 5.13 `packages/api-client`（`@baa/api-client`）
+
+- `createClient({ baseUrl })`：session/connect、workbench、cases、suites、runs、settings、generate。  
+- 供 **web 与 cli 共用**。  
 
 ---
 
@@ -288,21 +296,20 @@ Root scripts 示例：
 
 ---
 
-## 8. 实现填充顺序（结构已在，按序填肉）
-
-结构 **一次性建齐**；功能按切片填，**不合并 package**：
+## 8. 实现填充顺序（历史；主路径已填满）
 
 ```text
-1. schema + ports + config
-2. data（migrate + repos）+ db/migrations
-3. drivers（session）+ tools/browser
-4. drivers（ui）+ tools/ui
-5. skills（session_ready, verify_*, report）
-6. core（JobWorker + services）
-7. apps/daemon（composition + routes）
-8. api-client
-9. apps/cli + apps/web 主路径
-10. （后）generate skill + Jira source（仍在 skills/tools，不新起杂包除非边界膨胀）
+1. schema + ports + config                         ✅
+2. data（migrate + repos）+ db/migrations          ✅ 001 + 002
+3. drivers（session）+ tools/browser               ✅ + chrome-cdp-launch
+4. drivers（ui Midscene）+ tools/ui                ✅
+5. skills（session_ready, verify_*, generate）     ✅
+6. core（JobWorker + services + workbench）        ✅
+7. apps/daemon（composition + routes + artifacts） ✅
+8. api-client                                      ✅
+9. apps/cli + apps/web 工作台主路径                ✅
+10. llm 包 + 设置分 tab                            ✅
+11. （后）Jira source / Reason v2                  未做
 ```
 
 ---
@@ -320,14 +327,14 @@ Root scripts 示例：
 
 ## 10. 开仓检查清单
 
-1. [ ] `git init` + pnpm workspace + turbo  
-2. [ ] `tsconfig.base.json` + 各包 `tsconfig`  
-3. [ ] 创建全部 `apps/*`、`packages/*`（上表），各有 `package.json`/`src/index.ts`  
-4. [ ] `db/migrations/001_initial.sql`（对齐 DATA）  
-5. [ ] `docs/` 三份基线  
-6. [ ] dependency 护栏（至少文档化；建议第一周加上 cruise/eslint）  
-7. [ ] `.gitignore`：`node_modules`、`.turbo`、`dist`、`data/`、`.env`  
-8. [ ] README：workspace 结构图、如何 dev、CDP 约定  
+1. [x] `git init` + pnpm workspace + turbo  
+2. [x] `tsconfig.base.json` + 各包 `tsconfig`  
+3. [x] 全部 `apps/*`、`packages/*`（含 `llm`）  
+4. [x] `db/migrations/001_initial.sql` + `002_case_meta.sql`  
+5. [x] `docs/` 基线 + CHANGEPLAN  
+6. [ ] dependency 护栏自动化（文档已约定；cruise/eslint 可补）  
+7. [x] `.gitignore`：`node_modules`、`.turbo`、`dist`、`data/`、`.env`  
+8. [x] README：结构、dev、CDP、Midscene、工作台  
 9. [ ] 远程 GitHub 后置  
 
 ---
@@ -337,24 +344,26 @@ Root scripts 示例：
 | 改动 | 落点包 |
 |------|--------|
 | 新 API 字段 / 错误码 | `@baa/schema` → daemon routes → `@baa/api-client` → web |
+| 工作台聚合 DTO | `@baa/core` `workbench.ts` → daemon `GET /api/workbench` → web |
 | Playbook 顺序 | `@baa/skills` / `@baa/core` |
 | 换视觉 SDK | `@baa/drivers` only |
 | 表结构 | `db/migrations` + `@baa/data` |
 | 新 step 类型 | schema → skills → tools |
 | 操作台页面 | `apps/web` only |
-| CDP 策略 | `@baa/drivers` |
+| CDP / 一键 Chrome | `@baa/drivers` session |
+| 生成模型客户端 | `@baa/llm`；组装在 daemon |
 | 组装实现 | **仅** `apps/daemon` composition |
 
 ---
 
 ## 12. 摘要
 
-1. **开仓即严格 pnpm monorepo + turbo，不搞后期再拆。**  
-2. **3 apps**（daemon / cli / web）+ **9 packages**（schema/config/ports/data/drivers/tools/skills/core/api-client）。  
+1. **严格 pnpm monorepo + turbo。**  
+2. **3 apps**（daemon / cli / web）+ **10 packages**（schema/config/ports/data/drivers/tools/skills/core/**llm**/api-client）。  
 3. **依赖白名单 + 组合根在 daemon**；web/cli 只做 HTTP 客户端。  
-4. **每个包开仓即有 package.json 与导出面**，禁止假目录。  
-5. 数据原则仍见 DATA；产品原则见 SPEC。
+4. **工作台 + Midscene + SQLite** 已落在上述边界内。  
+5. 数据原则见 DATA；产品原则见 SPEC；实施回看见 CHANGEPLAN。
 
 ---
 
-*LAYOUT v2 · 基座按完整产品 monorepo 冻结。*
+*LAYOUT v3 · 与 2026-07-17 仓内实现对齐。*

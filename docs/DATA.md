@@ -1,8 +1,8 @@
-# 业务验收 Agent — 数据模型与 SQLite 草案
+# 业务验收 Agent — 数据模型与 SQLite
 
-> **地位：** 架构专项（存储）。与 `BUSINESS-ACCEPTANCE-AGENT.md` 配套。  
+> **地位：** 架构专项（存储）。与 `docs/SPEC.md` 配套。  
 > **决策：** Local-first 完整产品；**SQLite 为结构化系统真相**；大对象走 artifacts；禁止双写。  
-> **状态：** 草案 v1（讨论用，实现前可微调字段名，不改原则）。
+> **状态：** **已落地**（`001_initial` + `002_case_meta`）；原则冻结，字段可继续迁移演进。
 
 ---
 
@@ -14,7 +14,7 @@
 | 2 | **大对象在文件系统**：截图、Midscene HTML、大日志等只存路径指针。 |
 | 3 | **YAML 是编辑/交换格式**：库内以 TEXT 存 YAML 源码；导入导出产生文件，**运行时不靠第二套目录真相**。 |
 | 4 | **业务只经 Repository**：Skill/HTTP 不写裸 SQL、不散落拼路径。 |
-| 5 | **密钥不进明文业务表**：Token 走 env/私密配置；库内最多 `*_configured` 类标记。 |
+| 5 | **密钥不进 case/run 业务正文**；API Key 可存本机 `settings`（仅本机 daemon），**GET 必须脱敏**（只回 `*_api_key_set` / hint，不回明文）。也可用 env 兜底。 |
 | 6 | **Schema 可迁移**：`schema_migrations` 从第一天存在。 |
 | 7 | **同时仅 1 个 execute**：用 jobs/runs 状态约束，不只靠内存。 |
 
@@ -93,17 +93,23 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | value | TEXT NOT NULL | JSON 或纯字符串 |
 | updated_at | TEXT NOT NULL | |
 
-**预置 key（M1）：**
+**预置 / 已用 key（落地）：**
 
 | key | value 示例 | 说明 |
 |-----|------------|------|
-| `cdp_url` | `http://127.0.0.1:9222` | |
+| `cdp_url` | `http://127.0.0.1:9222` | 一键连接 remap 后可能写回新端口 |
 | `business_page` | `{"urlIncludes":["..."],"titleIncludes":[]}` | 选 tab / ready |
 | `on_case_fail_default` | `continue` \| `stop` | suite 未写时的默认 |
-| `artifacts_dir` | 相对或绝对路径 | 默认可推算 |
-| `midscene_configured` | `true`/`false` | 仅标记，不存 key |
-| `jira_configured` | `true`/`false` | 生成增强 |
-| `generator_configured` | `true`/`false` | |
+| `ui_driver_mode` | `midscene` \| `noop` \| `stub` | 默认 midscene；noop 仅调试 |
+| `app_display_name` | `业务验收` | 工作台顶栏 |
+| `smoke_suite_id` | suite ULID | 工作台「跑冒烟集」 |
+| `full_suite_id` | suite ULID | 工作台「跑全量」 |
+| `generator_base_url` / `generator_model` / `generator_api_key` | OpenAI-compatible | 用例生成；GET 脱敏 |
+| `midscene_base_url` / `midscene_model` / `midscene_model_family` / `midscene_api_key` | 视觉模型 | 与生成分离；GET 脱敏 |
+| `jira_configured` | `true`/`false` | 生成增强预留 |
+
+**公开 GET 派生字段（不落库或计算）：**  
+`generator_configured`、`midscene_configured`、`*_api_key_set`、`*_api_key_hint` — 由 resolve(settings + env) 计算，**永不回传明文 key**。
 
 ---
 
@@ -114,13 +120,16 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | id | TEXT | PK | |
 | slug | TEXT | UNIQUE NOT NULL | 稳定短名，导出文件名可用 |
 | name | TEXT | NOT NULL | 展示名 |
-| yaml_body | TEXT | NOT NULL | **完整 YAML 源码**（Monaco 编辑对象） |
+| yaml_body | TEXT | NOT NULL | **完整 YAML 源码**（编辑对象；Web 以表单为主） |
 | status | TEXT | NOT NULL | `draft` \| `active` \| `archived` |
 | source_type | TEXT | NOT NULL | `manual` \| `paste` \| `jira_test_case` \| … |
 | source_ref | TEXT | NULL | 如 Jira key `PROJ-123` |
 | source_url | TEXT | NULL | 可选 |
 | schema_version | INTEGER | NOT NULL DEFAULT 1 | case 模型版本，便于迁移 steps 语义 |
 | checksum | TEXT | NULL | yaml_body 哈希，检测脏写 |
+| **priority** | TEXT | NOT NULL DEFAULT `p1` | **`002`：** `p0` \| `p1` \| `p2` |
+| **summary** | TEXT | NULL | **`002`：** 卡片副标题 / 一句话意图 |
+| **group_key** | TEXT | NULL | **`002`：** 工作台分组（smoke / layout / …） |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
 | deleted_at | TEXT | NULL | 软删 |
@@ -129,9 +138,10 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 
 **说明：**
 
-- HTTP/Monaco：读写 `yaml_body`；保存时 **schema 校验通过才 commit**。  
-- `yaml_body` 内可仍含 `id`/`name` 字段：约定 **以表列为准**，保存时规范化写回 YAML 头，避免双源（实现期做 sync 规则）。  
-- M1 不强制 version 历史表；需要「修订历史」后置 `case_revisions`。
+- HTTP：读写 `yaml_body` + 元数据列；保存时 **schema 校验通过才 commit**。  
+- `yaml_body` 内可仍含 `id`/`name` 字段：约定 **以表列为准**，保存时规范化写回 YAML 头。  
+- 工作台左栏用 `priority` / `summary` / `group_key` + 历史 run 状态火花条。  
+- 不强制 version 历史表；需要「修订历史」后置 `case_revisions`。
 
 ---
 
@@ -359,7 +369,7 @@ SettingsRepo
 
 CaseRepo
   list({ status, q }) / get(id) / getBySlug(slug)
-  create(input) / update(id, yaml_body|fields) / softDelete(id)
+  create(input) / update(id, yaml_body|fields|priority|summary|group_key) / softDelete(id)
   validateYaml(yaml) → { ok, errors }
 
 SuiteRepo
@@ -417,9 +427,9 @@ API POST /runs
 
 ---
 
-## 10. M1 Schema 切片（建表清单）
+## 10. Schema 切片与迁移（已落地）
 
-**必须：**
+**核心表（`001_initial.sql`）：**
 
 1. `schema_migrations`  
 2. `settings`  
@@ -431,44 +441,51 @@ API POST /runs
 8. `run_cases`  
 9. `run_steps`  
 
-**M1 不做也不建（或预留空 migration 不做逻辑）：**
+**后续迁移：**
+
+| 文件 | 内容 |
+|------|------|
+| `db/migrations/002_case_meta.sql` | `cases.priority` / `summary` / `group_key` |
+
+**仍不做：**
 
 - 用户权限表  
-- case_revisions（可下个 migration）  
-- import_records  
+- case_revisions / import_records（可再加 migration）  
 
-**第一版 migration 行数：** 单文件 `001_initial.sql` 即可。
+加载：`@baa/data` 从仓根 `db/migrations/*.sql` 执行。
 
 ---
 
-## 11. 开放小项（实现前快速拍板即可）
+## 11. 已拍板项（实现默认）
 
-| # | 项 | 建议默认 |
+| # | 项 | 落地默认 |
 |---|-----|----------|
-| 1 | PK 用 ULID 还是 UUID | ULID/UUIDv7，可排序 |
-| 2 | suite 是否存 yaml_body | **不存**，只用 `suite_cases` |
-| 3 | YAML `id` 与 `cases.slug` | **相同** |
-| 4 | `case_yaml_snapshot` 是否全文 | **M1 全文**（复现优先）；过大再改策略 |
-| 5 | WAL 模式 | **开**（本机单写多读友好） |
-| 6 | 软删 vs 硬删 | M1 软删 |
+| 1 | PK | **ULID** |
+| 2 | suite yaml_body | **不存**主真相，用 `suite_cases` |
+| 3 | YAML `id` 与 `cases.slug` | **相同**策略 |
+| 4 | `case_yaml_snapshot` | **全文**快照 |
+| 5 | WAL 模式 | **开** |
+| 6 | 软删 vs 硬删 | **软删** `deleted_at` |
+| 7 | API Key 存储 | 本机 settings 可存 + GET 脱敏；env 兜底 |
 
 ---
 
 ## 12. 与主基线文档的关系
 
-- 主文档存储原则改为：**SQLite 底座 + artifacts**（本专项细化表结构）。  
-- 实现顺序不因「有 DB」改变能力切片：仍先执行闭环，但 **Run/Case 走 Repo+SQLite**，不是临时文件玩具。
+- 主文档（`SPEC.md`）存储原则：**SQLite 底座 + artifacts**；本专项细化表结构。  
+- Run/Case **走 Repo+SQLite**；artifacts 只存大对象与路径指针。
 
 ---
 
 ## 13. 摘要
 
-1. **完整产品：SQLite 从第一天就是系统真相。**  
-2. **9 张 M1 核心表**：迁移、设置、case、suite、关联、job、run、run_case、run_step。  
+1. **完整产品：SQLite 是系统真相。**  
+2. **9 张核心表** + **`002` case 运营字段**。  
 3. **证据文件分离**；**运行快照**保证历史可复现。  
 4. **Job 层**表达互斥与异步；**Repo 层**防止垃圾 IO。  
-5. 生成/Jira 增强加字段或小表即可，不必推翻模型。
+5. Settings 承载 CDP / Midscene / 生成模型 / suite 绑定；密钥 GET 脱敏。  
+6. 生成/Jira 增强加字段或小表即可，不必推翻模型。
 
 ---
 
-*草案版本：v1 · 下一步可对「开放小项」拍板后冻结为 `001_initial` 实现规格。*
+*文档版本：v2 · 与 001/002 迁移及当前 daemon 实现对齐。*

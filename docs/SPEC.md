@@ -1,9 +1,9 @@
 # 业务验收 Agent — 架构与方案基线
 
-> **用途：** 记录产品方向与架构共识，供**独立新应用**开仓实现与后续 session 接续。  
-> **状态：** 讨论基线 v2（已吸收多轮对齐；尚未在独立仓库落地实现）。  
-> **范围：** 本文描述「业务验收 Agent」本身，不绑定其它现有产品实现细节。  
-> **仓位约定：** 实现时初始化于 `Documents/learn/business-acceptance-agent`，GitHub 远程仓库后续再挂。
+> **用途：** 产品方向与架构共识；实现对照与后续 session 接续。  
+> **状态：** **已在独立仓落地**（M1 执行闭环 + 工作台 + Midscene；见 `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md`）。  
+> **范围：** 本文描述「业务验收 Agent」本身；实现细节以代码与 DATA/LAYOUT 为准。  
+> **仓位：** `Documents/learn/business-acceptance-agent`（GitHub 远程后挂）。
 
 ---
 
@@ -113,7 +113,8 @@
 | Case / Suite | 见 §5 |
 | Jira | **先只处理测试用例**；需求导入后置；产品运行时倾向 **直连 REST（方案 B）**，与 IDE 侧 mcp-atlassian **能力同源、进程隔离** |
 | 报告 | **自研摘要（run.json 等）+ Midscene 视觉报告**，两者都要 |
-| 存储 | **SQLite 为结构化系统真相**（完整产品底座，非 MVP 临时方案）；大对象走 artifacts；表结构见 `BUSINESS-ACCEPTANCE-AGENT-DATA.md` |
+| 存储 | **SQLite 为结构化系统真相**（完整产品底座）；大对象走 artifacts；表结构见 `docs/DATA.md` |
+| 操作台主界面 | **验收工作台**（左用例清单 / 右最新一轮 / 跑冒烟·全量）；非工程 JSON 控制台 |
 | 实现仓 | `Documents/learn/business-acceptance-agent`，远程后挂 |
 | 工程形态 | **开仓即严格 pnpm monorepo**（apps + packages）；禁止「先单包以后再拆」 |
 
@@ -324,43 +325,54 @@ baa serve     → 启动 daemon + 托管/代理 Web
 baa run ...   → HTTP 调用 daemon（不直连 CDP）
 ```
 
-建议 API 形态（实现期可微调路径名）：
+**已落地 API（路径以 daemon 为准）：**
 
 | 方法 | 路径 | 作用 |
 |------|------|------|
+| GET | `/api/health` | 健康检查 |
 | GET | `/api/session` | 检测 CDP + ready |
-| GET/PUT | `/api/settings` | 非密钥配置；密钥仅反映是否已配置 |
-| GET | `/api/suites` · `/api/cases` | 资产列表 |
-| GET/PUT | `/api/cases/:id` | 读改 YAML 资产 |
-| POST | `/api/runs` | 启动 suite 或单 case → `{ runId }` |
-| GET | `/api/runs/:id` | 状态与摘要 |
-| GET | `/api/runs` | 历史 |
-| POST | `/api/generate` | （增强）粘贴/导入生成草稿 |
+| POST | `/api/session/connect` | 一键连接；body `{ launchChrome?: boolean }`（默认可拉起 Chrome） |
+| GET | `/api/workbench` | 工作台聚合：session、suite 绑定、cases/groups、latestRun、busy |
+| GET/PUT | `/api/settings` | 配置；API Key GET 脱敏（set/hint） |
+| GET/POST/PUT/DELETE | `/api/cases` · `/api/cases/:id` | 用例资产；支持 priority/summary/groupKey |
+| POST | `/api/cases/generate` | 大白话 → case（LLM，可 fallback 规则） |
+| GET | `/api/suites` | 套件列表 |
+| POST | `/api/runs` | 启动 suite 或单 case → job/run |
+| GET | `/api/runs` · `/api/runs/:id` | 历史与详情（人话摘要字段） |
+| GET | `/api/runs/:id/report` | 优先 Midscene HTML，否则 run.json |
+| GET | `/api/runs/:id/files/*` | artifacts 安全托管 |
+| GET | `/api/jobs/:id` | 任务状态 |
 
-长任务：异步 + 轮询（SSE 可后置）。
+长任务：异步 JobWorker + 轮询（SSE 可后置）。
 
 ---
 
 ## 7. 配置、数据与安全
 
-### 7.1 最小配置项
+### 7.1 配置项（落地）
 
-- `cdpUrl`（如 `http://127.0.0.1:9222`）  
-- `businessPage.urlIncludes` / `titleIncludes`  
-- 视觉模型相关环境变量（`MIDSCENE_MODEL_*` 等，与业务系统 AI 配置分离）  
-- （生成增强）生成模型配置，建议与视觉模型分离（如 `GENERATOR_MODEL_*`）  
-- （生成增强）Jira：`baseUrl` + 凭证 env（尽量与现有 mcp-atlassian **环境变量约定对齐**）  
-- `onCaseFail` 默认策略  
+| 来源 | 项 |
+|------|-----|
+| settings | `cdp_url`、`business_page`、`on_case_fail_default`、`ui_driver_mode` |
+| settings | `app_display_name`、`smoke_suite_id`、`full_suite_id` |
+| settings | `midscene_base_url` / `midscene_model` / `midscene_model_family` / `midscene_api_key` |
+| settings | `generator_base_url` / `generator_model` / `generator_api_key` |
+| env 兜底 | `MIDSCENE_MODEL_*` / `BAA_MIDSCENE_*`；`BAA_GENERATOR_*`；`BAA_DATA_DIR` 等 |
+
+- 生成模型与 Midscene 视觉模型 **分离**。  
+- `ui_driver_mode` 默认 `midscene`；`noop` 仅调试，不可用于验收。  
+- Jira：后置；`baseUrl` + 凭证 env（与 mcp-atlassian 约定可对齐）。  
 
 ### 7.2 安全
 
 - 本机操作台默认仅 `127.0.0.1`，不暴露公网；  
+- API Key 可存本机 SQLite，**GET 脱敏**；永不写入 case YAML / run 业务正文；  
 - 报告截图可能含业务数据：注意本地权限与是否外传模型；  
-- 审计在多用户阶段再加强；M1 单机记本地 run 日志即可。
+- 审计在多用户阶段再加强。
 
 ### 7.3 存储（产品底座）
 
-**决策：** Local-first **完整产品**使用 **SQLite 作为结构化系统真相**，不为「先跑通」降级成散落临时文件方案。
+**决策：** Local-first **完整产品**使用 **SQLite 作为结构化系统真相**。
 
 | 载体 | 职责 |
 |------|------|
@@ -370,7 +382,7 @@ baa run ...   → HTTP 调用 daemon（不直连 CDP）
 
 - 业务只经 **Repository**，禁止 skill 裸 SQL / 散落 IO。  
 - 禁止 case 正文「文件 + DB」双写。  
-- **表结构、状态机、Repo 清单**见专项：`BUSINESS-ACCEPTANCE-AGENT-DATA.md`。
+- **表结构、状态机、Repo 清单**见 `docs/DATA.md`。
 
 ---
 
@@ -388,64 +400,72 @@ baa run ...   → HTTP 调用 daemon（不直连 CDP）
 
 CLI 与 Web **双触发、单执行栈**。
 
-### 8.2 信息架构建议
+### 8.2 信息架构（落地）
 
-侧栏示例：总览 · 用例资产 ·（增强）导入生成 · 运行记录 · 设置  
+侧栏：**工作台** · 用例 · 记录 · 会话 · 设置  
+
+| 路由 | 页面 |
+|------|------|
+| `/` | **工作台**（默认）：左用例分组清单 + 右最新一轮 + 跑冒烟/全量/单 case |
+| `/assets` | 用例资产（列表 + 模态编辑 / 粘贴 / AI 生成） |
+| `/runs` | 运行记录（人话摘要 + 步骤，非 JSON 墙） |
+| `/session` | 会话检测 / 一键连接 |
+| `/settings` | 分 tab：CDP · Midscene · 生成模型 · suite 绑定；**各 tab 内保存** |
 
 主路径：
 
 ```
-打开操作台 → 确认会话就绪 → 选套件/用例 → 运行 → 看报告
+打开操作台 → 一键连接 CDP → 进入业务页至 ready → 工作台跑冒烟/全量 → 看右栏结论与报告
 ```
 
 增强路径：
 
 ```
-粘贴 MCP/用例文本（或 Jira 链接）→ 生成草稿 → Monaco 修订 → 保存 → 再走主路径
+用例页粘贴/大白话 → AI 生成 → 表单修订 → 保存 → 再走主路径
 ```
 
 ### 8.3 UI 原则
 
-- 克制、清楚、任务导向；  
+- 克制、清楚、任务导向；对标验收工作台，非工程控制台瀑布表单；  
 - 空态与失败态说人话（未检测到 CDP、已连接但未进入业务系统、已有 run 进行中等）；  
-- 一屏一个主行动。
+- 工作台一屏：清单 + 本轮 + 主行动；设置按域分 tab。  
 
 ### 8.4 M1 可不做
 
 - 全自动登录向导、云端多租户、在线复杂录制 IDE；  
-- 操作台多用户登录鉴权（本机默认可无）。
+- 操作台多用户登录鉴权（本机默认可无）；  
+- Reason v2 完整 LLM 二次总结（可选增强）。
 
 ---
 
 ## 9. 报告（两者都要）
 
-### 9.1 产物结构（示意）
+### 9.1 产物结构（落地）
 
 ```
-data/runs/<runId>/
-  run.json           # 权威：状态、每 case/step 结果、耗时、错误分类
-  summary.md         # 人读摘要（可由 run.json 渲染）
+$DATA_DIR/artifacts/runs/<runId>/
+  run.json           # 物化：状态、每 case/step、耗时、错误
   evidence/          # 截图等
-  midscene/          # 或外链：视觉 HTML 报告
+  midscene/          # Midscene HTML / 日志 / 截图
 ```
 
 | 报告 | 职责 |
 |------|------|
-| 自研摘要 | 业务向结论、失败步骤、证据入口、环境/会话元数据 |
+| 自研摘要 | 业务向结论、失败步骤、Error/Reason v1、证据入口；API 与 DB 为准 |
 | Midscene 视觉报告 | 调试「为何点错/看错」的轨迹与截图序列 |
 
-操作台：**先摘要，再链到视觉报告**。  
-**pass/fail 以 runner / run.json 为准**；Midscene 为附件证据，不保证与摘要文案逐字一致。
+操作台：**先 FailureCard / 记录页摘要，再链到视觉报告**（`/api/runs/:id/report`）。  
+**pass/fail 以 runner / DB / run.json 为准**；Midscene 为附件证据。
 
 ### 9.2 风险与缓解
 
 | 风险 | 缓解 |
 |------|------|
 | 双源不一致 | 以 runner 工具返回值为准 |
-| 报告路径漂移 | driver 适配层统一收集路径 |
+| 报告路径漂移 | driver 适配层统一收集；`report_midscene_path` |
 | 体积膨胀 | 保留策略；套件分级 |
 | 敏感信息 | 本机默认；控制是否把截图送云模型 |
-| file:// 打开限制 | 经 daemon 同源托管 |
+| file:// 打开限制 | **daemon 同源托管** `/api/runs/:id/report` 与 `files/*` |
 
 ---
 
@@ -464,15 +484,15 @@ data/runs/<runId>/
 
 ---
 
-## 11. 里程碑建议
+## 11. 里程碑
 
-| 阶段 | 交付 | 明确不包含 |
-|------|------|------------|
-| **M1 执行闭环** | 独立应用骨架；daemon + API；CDP session 门禁；case/suite 加载与校验；verify_case/suite；双报告骨架；**本机 Web 操作台 + CLI**；支持**手写 YAML** 与**粘贴文本落成/整理用例**（生成可先做最小粘贴路径或半手工） | 自动登录；Jira 深度集成非必须；混合边云；多 execute 并发；探索模式 |
-| **M1.5 / M2 生成增强** | Jira 测试用例导入（REST）；生成流水线稳定；Monaco 体验；失败策略与操作台打磨 | 不必上公有云；需求生成仍可后置 |
-| **M3** | 可选 storageState / 测试账号自动登录；浏览器池与同一 API 对齐；需求导入；存储层 SQLite 方案落地（若专项已定） | 不以「先打穿公司 SSO」为门禁 |
+| 阶段 | 交付 | 状态 |
+|------|------|------|
+| **M1 执行闭环** | monorepo；daemon + API；CDP session（含一键连接）；case/suite；verify_case/suite；JobWorker 单 execute；SQLite + artifacts；**Midscene 默认路径**；**工作台 UI**；双报告；表单/粘贴/LLM 生成 | **已落地** |
+| **M1.5 / M2 生成增强** | Jira 测试用例导入（REST）；生成流水线稳定；suite 编排 UX；Reason v2 等 | 未做 / 部分可选 |
+| **M3** | storageState / 测试账号自动登录；浏览器池；需求导入 | 后置 |
 
-**M1 验收建议：** 真实/半真实业务预发上 **1 条主路径 case** 经操作台或 CLI 跑通并出报告；不必先铺平台化与 Jira 全自动。
+**M1 验收：** 真实/半真实业务页上 **1 条主路径 case**（`ui_driver_mode=midscene`）经工作台或 CLI 跑通并出报告。
 
 ---
 
@@ -491,52 +511,46 @@ data/runs/<runId>/
 | 把产品做成脚本玩具 | 坚持 skill/tools/runner/用例资产分离 |
 | 生成胡编期望 | schema 校验 + 空期望不自动编造 + 人工 Monaco |
 | 前置条件当 UI 步骤 | 导入/生成规则拆到 preconditions |
-| 存储过早耦合 SQL | Data 层抽象；SQLite 专项后再落表 |
+| 存储过早耦合 SQL | 已：Data 层 Repo + SQLite；表见 DATA |
 
 ---
 
-## 13. 新开 session / 新仓时的建议动作
+## 13. 新开 session 建议动作
 
-1. **新建** `Documents/learn/business-acceptance-agent`：**pnpm monorepo**（`apps/*` + `packages/*` + turbo），勿与其它产品混布；**禁止先单包后拆**。细则见 `BUSINESS-ACCEPTANCE-AGENT-LAYOUT.md`。  
-2. 将本文 + DATA + LAYOUT 作为初始 SPEC 来源。  
-3. **实现顺序建议（结构一次建齐，功能按序填）：**  
-   - schema / ports / config / data（SQLite + migrations）  
-   - drivers + tools（session → ui）  
-   - skills + core（JobWorker / playbook）  
-   - apps/daemon（composition root + HTTP）  
-   - api-client + apps/cli + apps/web  
-   - （其后）生成轨 / Jira  
-4. 用真实业务预发 **1 条主路径 case** 验收 M1。
+1. 阅读本文 + `docs/DATA.md` + `docs/LAYOUT.md` + `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md`（**已落地状态**）。  
+2. 从仓根 `pnpm install` → `pnpm build` → `pnpm dev:daemon` + `pnpm dev:web`。  
+3. 配置 CDP（工作台/设置一键连接）+ Midscene 模型 + `ui_driver_mode=midscene`。  
+4. 用真实业务页 **1 条主路径 case** 验证执行与报告。  
+5. 增量能力优先：Reason v2、Jira 导入、suite 编排 UX — **不要**推倒 monorepo / CDP / SQLite 基座。
 
 ---
 
 ## 14. 共识摘要（给接续同学）
 
 1. **独立业务验收 Agent**；主轴是 **用例自动化验证**。  
-2. **默认：人登录 + CDP 附着 + 视觉 UI 执行 + 双报告**。  
+2. **默认：人登录 + CDP 附着（可一键起 Chrome）+ Midscene 真执行 + 双报告**。  
 3. **自动登录后置**；`SessionProvider` 预留。  
-4. **Daemon 产品形态**；Vite+React 操作台 + CLI 共 API。  
-5. **先执行闭环，后生成增强**；过渡期 **MCP 文本粘贴** 即可。  
+4. **Daemon 产品形态**；Vite+React **工作台** + CLI 共 API。  
+5. **执行闭环已落地**；生成（大白话 LLM）已可用；Jira 导入后置。  
 6. **生成 = 固定流水线；执行 = 固定 playbook**；不做探索模式。  
-7. **Case / Suite** 定义固定；YAML + Monaco；**同时仅 1 个 execute**。  
+7. **Case / Suite**；YAML 为存储源码，Web 以表单为主；**同时仅 1 个 execute**。  
 8. **Jira 先仅测试用例**；产品内 REST 接入；与 mcp-atlassian 能力同源、运行时分离。  
-9. **Midscene 等为 driver 细节**；产品身份是 Agent + 资产，不是脚本集。  
-10. **SQLite 为产品数据底座** + artifacts 存大对象；细则见 `BUSINESS-ACCEPTANCE-AGENT-DATA.md`。  
-11. **工程基座为严格 monorepo**；组合根在 `apps/daemon`；web/cli 仅 HTTP 客户端。见 `BUSINESS-ACCEPTANCE-AGENT-LAYOUT.md`。  
+9. **Midscene 为 driver 细节**；产品身份是 Agent + 资产，不是脚本集。  
+10. **SQLite 为产品数据底座** + artifacts；见 `docs/DATA.md`。  
+11. **严格 monorepo**；组合根在 `apps/daemon`；web/cli 仅 HTTP 客户端。见 `docs/LAYOUT.md`。  
 
 ---
 
-## 15. 待后续专项讨论（已知开放题）
+## 15. 开放题 / 后续
 
 | 主题 | 说明 |
 |------|------|
-| **SQLite 字段微调** | 主原则与 M1 表清单已定（见 DATA 专项）；实现前可拍板 ULID/快照策略等开放小项 |
-| Jira 测试用例原始字段形态 | 实现导入时结合真实 issue/MCP 原始 JSON 定映射 |
-| `onCaseFail` 与 step 重试默认值 | 产品默认策略 |
-| 生成模型与视觉模型供应商/参数 | 实现时按环境配置 |
-| 打包分发与自动更新 | 非 M1 |
+| Reason v2 | 失败截图 + 生成模型二次总结（降级 v1） |
+| Jira 测试用例字段映射 | 结合真实 issue/MCP JSON |
+| `onCaseFail` 与 step 重试默认 | 产品默认策略打磨 |
+| suite 成员在线编排 UX | 工作台/资产侧 |
+| SSE 推送 | 替代轮询 |
 
 ---
 
-*文档版本：讨论基线 v2 · 供新应用开仓与新 session 接续使用。*  
-*相对 v1：补充产品形态、双轨智能、Case/Suite、M1 切分、Jira/MCP 原则、双报告、存储方向与开放题。*
+*文档版本：v3 · 与 2026-07-17 仓内实现对齐。*

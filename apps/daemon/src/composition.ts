@@ -18,7 +18,7 @@ import {
 } from "@baa/drivers";
 import {
   createOpenAICompatibleClient,
-  loadGeneratorConfigFromEnv,
+  resolveGeneratorConfig,
 } from "@baa/llm";
 import { createBrowserTools, createUiTools } from "@baa/tools";
 
@@ -54,12 +54,23 @@ export async function createDaemonContext(
 
   await seedDefaults(repos);
 
-  const llm = createOpenAICompatibleClient(loadGeneratorConfigFromEnv());
-  if (llm.configured) {
-    console.log(`[baa] generator model ready: ${llm.model}`);
+  const resolveLlm = async () => {
+    const cfg = resolveGeneratorConfig({
+      baseUrl: await repos.settings.get("generator_base_url"),
+      apiKey: await repos.settings.get("generator_api_key"),
+      model: await repos.settings.get("generator_model"),
+    });
+    return createOpenAICompatibleClient(cfg);
+  };
+
+  const llmProbe = await resolveLlm();
+  if (llmProbe.configured) {
+    console.log(
+      `[baa] generator ready: model=${llmProbe.model} source=${llmProbe.source ?? "?"} base=${llmProbe.baseUrl}`,
+    );
   } else {
     console.log(
-      "[baa] generator model not configured (rule fallback enabled for generate API)",
+      "[baa] generator not configured — set in Web 设置 or env (rule fallback on)",
     );
   }
 
@@ -86,7 +97,7 @@ export async function createDaemonContext(
     ui: await resolveUi(),
     artifactsDir: config.artifactsDir,
     worker,
-    llm,
+    resolveLlm,
   });
 
   return {

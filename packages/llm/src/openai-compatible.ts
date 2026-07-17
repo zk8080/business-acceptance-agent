@@ -9,11 +9,21 @@ export interface GeneratorConfig {
   model: string;
   temperature?: number;
   timeoutMs?: number;
+  /** where values primarily came from (for UI diagnostics) */
+  source?: "settings" | "env" | "mixed";
+}
+
+export interface StoredGeneratorSettings {
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  model?: string | null;
 }
 
 export interface LlmClient {
   readonly configured: boolean;
   readonly model: string | null;
+  readonly baseUrl: string | null;
+  readonly source: GeneratorConfig["source"] | null;
   complete(messages: ChatMessage[]): Promise<string>;
 }
 
@@ -23,30 +33,61 @@ function env(name: string): string | undefined {
   return v;
 }
 
+function trimOrEmpty(v: string | null | undefined): string {
+  return (v ?? "").trim();
+}
+
 /**
  * Prefer BAA_GENERATOR_* / GENERATOR_MODEL_* ; fall back to OPENAI_*.
  */
 export function loadGeneratorConfigFromEnv(): GeneratorConfig | null {
-  const baseUrl = (
+  return resolveGeneratorConfig({});
+}
+
+/**
+ * Resolve generator config: **Web/SQLite settings first**, then env fallback.
+ */
+export function resolveGeneratorConfig(
+  stored: StoredGeneratorSettings = {},
+): GeneratorConfig | null {
+  const envBase =
     env("BAA_GENERATOR_BASE_URL") ??
     env("GENERATOR_MODEL_BASE_URL") ??
     env("OPENAI_BASE_URL") ??
-    "https://api.openai.com/v1"
-  ).replace(/\/$/, "");
-
-  const apiKey =
+    "https://api.openai.com/v1";
+  const envKey =
     env("BAA_GENERATOR_API_KEY") ??
     env("GENERATOR_MODEL_API_KEY") ??
     env("OPENAI_API_KEY");
-
-  const model =
+  const envModel =
     env("BAA_GENERATOR_MODEL") ??
     env("GENERATOR_MODEL_NAME") ??
     env("OPENAI_MODEL");
 
+  const storedBase = trimOrEmpty(stored.baseUrl);
+  const storedKey = trimOrEmpty(stored.apiKey);
+  const storedModel = trimOrEmpty(stored.model);
+
+  const baseUrl = (storedBase || envBase).replace(/\/$/, "");
+  const apiKey = storedKey || envKey || "";
+  const model = storedModel || envModel || "";
+
   if (!apiKey || !model) {
     return null;
   }
+
+  let source: GeneratorConfig["source"] = "env";
+  const usedStored =
+    Boolean(storedKey || storedModel || storedBase) &&
+    (Boolean(storedKey) || Boolean(storedModel) || Boolean(storedBase));
+  const usedEnv = Boolean(envKey || envModel);
+  if (usedStored && usedEnv) source = "mixed";
+  else if (usedStored) source = "settings";
+  else source = "env";
+
+  // refine: if all of key+model from stored → settings; all from env → env
+  if (storedKey && storedModel) source = storedBase || !envKey ? "settings" : "mixed";
+  if (!storedKey && !storedModel) source = "env";
 
   return {
     baseUrl,
@@ -54,7 +95,15 @@ export function loadGeneratorConfigFromEnv(): GeneratorConfig | null {
     model,
     temperature: Number(env("BAA_GENERATOR_TEMPERATURE") ?? "0.2"),
     timeoutMs: Number(env("BAA_GENERATOR_TIMEOUT_MS") ?? "60000"),
+    source,
   };
+}
+
+export function maskApiKey(apiKey: string | null | undefined): string | null {
+  const k = trimOrEmpty(apiKey);
+  if (!k) return null;
+  if (k.length <= 4) return "****";
+  return `****${k.slice(-4)}`;
 }
 
 export function createOpenAICompatibleClient(
@@ -64,9 +113,11 @@ export function createOpenAICompatibleClient(
     return {
       configured: false,
       model: null,
+      baseUrl: null,
+      source: null,
       async complete() {
         throw new Error(
-          "未配置生成模型。请设置 BAA_GENERATOR_API_KEY + BAA_GENERATOR_MODEL（或 OPENAI_API_KEY + OPENAI_MODEL）。",
+          "未配置生成模型。请在 Web「设置」中填写 API Key 与模型名，或设置环境变量 BAA_GENERATOR_API_KEY + BAA_GENERATOR_MODEL。",
         );
       },
     };
@@ -75,6 +126,8 @@ export function createOpenAICompatibleClient(
   return {
     configured: true,
     model: config.model,
+    baseUrl: config.baseUrl,
+    source: config.source ?? null,
     async complete(messages) {
       const url = `${config.baseUrl}/chat/completions`;
       const controller = new AbortController();

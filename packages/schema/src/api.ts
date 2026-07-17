@@ -38,6 +38,12 @@ export const UpdateSettingsSchema = z.object({
   on_case_fail_default: z.enum(["continue", "stop"]).optional(),
   /** stub = real path pending Midscene (fails act/assert); noop = pipeline dry-run */
   ui_driver_mode: z.enum(["stub", "noop"]).optional(),
+  /** OpenAI-compatible generator — stored in local SQLite; empty api key clears stored key */
+  generator_base_url: z.string().optional(),
+  generator_api_key: z.string().optional(),
+  generator_model: z.string().optional(),
+  /** if true, remove stored api key (fall back to env) */
+  clear_generator_api_key: z.boolean().optional(),
 });
 
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;

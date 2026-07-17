@@ -33,7 +33,8 @@ export interface AppContext {
   ui: UiTools;
   artifactsDir: string;
   worker: JobWorker;
-  llm: LlmComplete;
+  /** Resolve LLM from latest settings + env on each call */
+  resolveLlm: () => Promise<LlmComplete>;
 }
 
 export interface CaseDetail {
@@ -457,6 +458,16 @@ export function createAppServices(ctx: AppContext): AppServices {
           business_page = { raw: all.business_page };
         }
       }
+
+      const llm = await ctx.resolveLlm();
+      const storedKey = all.generator_api_key ?? "";
+      const keyHint =
+        storedKey.length > 4
+          ? `****${storedKey.slice(-4)}`
+          : storedKey
+            ? "****"
+            : null;
+
       return {
         cdp_url: all.cdp_url ?? null,
         business_page,
@@ -464,14 +475,21 @@ export function createAppServices(ctx: AppContext): AppServices {
         ui_driver_mode: all.ui_driver_mode ?? "stub",
         midscene_configured: all.midscene_configured === "true",
         jira_configured: all.jira_configured === "true",
-        generator_configured: ctx.llm.configured,
-        generator_model: ctx.llm.model,
+        generator_configured: llm.configured,
+        generator_model:
+          all.generator_model || llm.model || null,
+        generator_base_url:
+          all.generator_base_url || llm.baseUrl || null,
+        generator_api_key_set: Boolean(storedKey) || llm.configured,
+        generator_api_key_hint: keyHint,
+        generator_source: llm.source ?? null,
       };
     },
 
     async generateCase(input) {
       try {
-        const result = await generateCaseFromPlain(ctx.llm, {
+        const llm = await ctx.resolveLlm();
+        const result = await generateCaseFromPlain(llm, {
           plainText: input.plainText,
           name: input.name,
           slug: input.slug,
@@ -513,7 +531,11 @@ export function createAppServices(ctx: AppContext): AppServices {
         input.cdp_url === undefined &&
         input.business_page === undefined &&
         input.on_case_fail_default === undefined &&
-        input.ui_driver_mode === undefined
+        input.ui_driver_mode === undefined &&
+        input.generator_base_url === undefined &&
+        input.generator_api_key === undefined &&
+        input.generator_model === undefined &&
+        input.clear_generator_api_key === undefined
       ) {
         throw new DomainError(
           ErrorCode.VALIDATION_FAILED,
@@ -541,6 +563,30 @@ export function createAppServices(ctx: AppContext): AppServices {
       }
       if (input.ui_driver_mode !== undefined) {
         await ctx.settings.set("ui_driver_mode", input.ui_driver_mode);
+      }
+      if (input.generator_base_url !== undefined) {
+        await ctx.settings.set(
+          "generator_base_url",
+          input.generator_base_url.trim(),
+        );
+      }
+      if (input.generator_model !== undefined) {
+        await ctx.settings.set(
+          "generator_model",
+          input.generator_model.trim(),
+        );
+      }
+      if (input.clear_generator_api_key) {
+        await ctx.settings.set("generator_api_key", "");
+      } else if (
+        input.generator_api_key !== undefined &&
+        input.generator_api_key.trim() !== ""
+      ) {
+        // empty string on purpose means "leave unchanged" when user doesn't retype key
+        await ctx.settings.set(
+          "generator_api_key",
+          input.generator_api_key.trim(),
+        );
       }
       return this.getSettingsPublic();
     },

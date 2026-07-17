@@ -66,7 +66,9 @@ pnpm baa -- session
 
 ### LLM 生成用例（大白话 → 结构）
 
-在仓库根目录 `.env` 中配置（OpenAI 兼容接口）：
+**推荐：操作台「设置」页**直接填 Base URL / Model / API Key（存本机 SQLite，保存即生效）。
+
+也可在 `.env` 兜底（Web 未填的项才用 env）：
 
 ```bash
 BAA_GENERATOR_BASE_URL=https://api.openai.com/v1

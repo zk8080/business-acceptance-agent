@@ -11,6 +11,8 @@ import {
 export interface LlmComplete {
   configured: boolean;
   model: string | null;
+  baseUrl?: string | null;
+  source?: string | null;
   complete(messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<string>;
 }
 

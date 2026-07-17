@@ -5,6 +5,7 @@ import type {
   AssertParams,
   InputParams,
   QueryParams,
+  ScrollParams,
   UiDriver,
   WaitParams,
 } from "@baa/ports";
@@ -89,6 +90,23 @@ export class MidsceneUiDriver implements UiDriver {
     const ms = params.ms ?? 0;
     if (ms > 0) {
       await new Promise((r) => setTimeout(r, Math.min(ms, 120_000)));
+    }
+  }
+
+  async scroll(params: ScrollParams): Promise<void> {
+    const agent = await this.ensureAgent();
+    const direction = params.direction ?? "down";
+    const scrollType = params.scrollType ?? "singleAction";
+    const locate = params.target?.trim() || undefined;
+
+    await agent.aiScroll(locate, {
+      direction,
+      scrollType,
+      distance: params.distance ?? null,
+    });
+
+    if (params.until?.trim()) {
+      await agent.aiWaitFor(params.until.trim(), { timeoutMs: 15_000 });
     }
   }
 

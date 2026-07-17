@@ -3,6 +3,7 @@ export type {
   CaseRecord,
   CaseRepo,
   CreateCaseInput,
+  GetBySourceRefOptions,
   ListCasesQuery,
   UpdateCaseInput,
 } from "./case-repo.js";
@@ -38,6 +39,7 @@ export type {
   AssertParams,
   InputParams,
   QueryParams,
+  ScrollParams,
   UiDriver,
   WaitParams,
 } from "./ui-driver.js";

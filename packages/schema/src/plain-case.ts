@@ -2,14 +2,32 @@ import { stringify as stringifyYaml } from "yaml";
 import type { CaseStep, CaseYaml } from "./case.js";
 import { CaseYamlSchema } from "./case.js";
 
+export type CaseFormStepKind = "step" | "scroll";
+
+export type ScrollDirection = "up" | "down" | "left" | "right";
+export type ScrollType =
+  | "singleAction"
+  | "scrollToBottom"
+  | "scrollToTop"
+  | "scrollToRight"
+  | "scrollToLeft";
+
 /** UI / product form model — people edit this, not YAML. */
 export interface CaseFormStep {
   /** Local UI key */
   key: string;
-  /** 步骤操作（大白话） */
+  /** step = act/assert pair; scroll = Midscene aiScroll */
+  kind?: CaseFormStepKind;
+  /** 步骤操作（大白话）；scroll 时一般不用 */
   action: string;
   /** 期望结果（可空） */
   expected: string;
+  /** scroll 步骤字段 */
+  scrollTarget?: string;
+  scrollDirection?: ScrollDirection;
+  scrollType?: ScrollType;
+  scrollDistance?: number | "";
+  scrollUntil?: string;
 }
 
 export interface CaseFormModel {
@@ -36,7 +54,7 @@ export function emptyCaseForm(partial?: Partial<CaseFormModel>): CaseFormModel {
     slug: partial?.slug ?? suggestSlug(partial?.name ?? ""),
     preconditions: partial?.preconditions ?? ["session.ready"],
     steps: partial?.steps ?? [
-      { key: newKey(), action: "", expected: "" },
+      { key: newKey(), kind: "step", action: "", expected: "" },
     ],
   };
 }
@@ -54,13 +72,13 @@ export function suggestSlug(name: string): string {
   return `case-${Date.now().toString(36)}`;
 }
 
-function isEmptyExpected(expected: string): boolean {
+export function isEmptyExpected(expected: string): boolean {
   const t = expected.trim();
   if (!t) return true;
   return /^(（无）|\(无\)|无|无期望|n\/a|na|-|—|－)$/i.test(t);
 }
 
-function looksLikePrecondition(action: string): boolean {
+export function looksLikePrecondition(action: string): boolean {
   const t = action.trim();
   if (!t) return false;
   // 常见前置语义：权限、存在、状态、无录音… 且不以点击/输入等操作动词开头
@@ -85,6 +103,30 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
   const steps: CaseStep[] = [];
 
   for (const row of form.steps) {
+    if (row.kind === "scroll") {
+      const target = row.scrollTarget?.trim();
+      const until = row.scrollUntil?.trim();
+      const distanceRaw = row.scrollDistance;
+      const distance =
+        typeof distanceRaw === "number" && distanceRaw > 0
+          ? distanceRaw
+          : typeof distanceRaw === "string" && distanceRaw.trim()
+            ? Number(distanceRaw)
+            : undefined;
+      steps.push({
+        scroll: {
+          ...(target ? { target } : {}),
+          direction: row.scrollDirection ?? "down",
+          scrollType: row.scrollType ?? "singleAction",
+          ...(distance && Number.isFinite(distance) && distance > 0
+            ? { distance }
+            : {}),
+          ...(until ? { until } : {}),
+        },
+      });
+      continue;
+    }
+
     const action = row.action.trim();
     const expected = row.expected.trim();
     const emptyExp = isEmptyExpected(expected);
@@ -128,7 +170,12 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
   let pendingAct: string | null = null;
   const flushActOnly = () => {
     if (pendingAct !== null) {
-      steps.push({ key: newKey(), action: pendingAct, expected: "" });
+      steps.push({
+        key: newKey(),
+        kind: "step",
+        action: pendingAct,
+        expected: "",
+      });
       pendingAct = null;
     }
   };
@@ -143,12 +190,18 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
       if (pendingAct !== null) {
         steps.push({
           key: newKey(),
+          kind: "step",
           action: pendingAct,
           expected: step.assert,
         });
         pendingAct = null;
       } else {
-        steps.push({ key: newKey(), action: "", expected: step.assert });
+        steps.push({
+          key: newKey(),
+          kind: "step",
+          action: "",
+          expected: step.assert,
+        });
       }
       continue;
     }
@@ -156,6 +209,7 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
       flushActOnly();
       steps.push({
         key: newKey(),
+        kind: "step",
         action: `在「${step.input.target}」输入：${step.input.text}`,
         expected: "",
       });
@@ -169,15 +223,31 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
           : step.wait.for
             ? `等待：${step.wait.for}`
             : `等待 ${step.wait.ms ?? 0}ms`;
-      steps.push({ key: newKey(), action: w, expected: "" });
+      steps.push({ key: newKey(), kind: "step", action: w, expected: "" });
       continue;
     }
     if ("query" in step) {
       flushActOnly();
       steps.push({
         key: newKey(),
+        kind: "step",
         action: `提取：${step.query.prompt}`,
         expected: "",
+      });
+      continue;
+    }
+    if ("scroll" in step) {
+      flushActOnly();
+      steps.push({
+        key: newKey(),
+        kind: "scroll",
+        action: "",
+        expected: "",
+        scrollTarget: step.scroll.target ?? "",
+        scrollDirection: step.scroll.direction ?? "down",
+        scrollType: step.scroll.scrollType ?? "singleAction",
+        scrollDistance: step.scroll.distance ?? "",
+        scrollUntil: step.scroll.until ?? "",
       });
     }
   }

@@ -55,10 +55,29 @@ export interface ListCasesQuery {
   includeDeleted?: boolean;
 }
 
+export interface GetBySourceRefOptions {
+  /** default false — only active (deleted_at IS NULL) rows */
+  includeDeleted?: boolean;
+}
+
 export interface CaseRepo {
   list(query?: ListCasesQuery): Promise<CaseRecord[]>;
   get(id: string): Promise<CaseRecord | null>;
   getBySlug(slug: string): Promise<CaseRecord | null>;
+  /**
+   * Lookup by source identity. Default: active only.
+   * With includeDeleted: prefer active; else latest soft-deleted by deleted_at DESC.
+   */
+  getBySourceRef(
+    sourceType: CaseRecord["sourceType"],
+    sourceRef: string,
+    opts?: GetBySourceRefOptions,
+  ): Promise<CaseRecord | null>;
+  /**
+   * Clear deleted_at. If already active, returns current row.
+   * Throws if id missing.
+   */
+  restore(id: string): Promise<CaseRecord>;
   create(input: CreateCaseInput): Promise<CaseRecord>;
   update(id: string, input: UpdateCaseInput): Promise<CaseRecord>;
   softDelete(id: string): Promise<void>;

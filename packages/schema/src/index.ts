@@ -4,6 +4,8 @@ export {
   CaseSourceTypeSchema,
   CaseStepSchema,
   CaseYamlSchema,
+  ScrollDirectionSchema,
+  ScrollTypeSchema,
   type CaseStep,
   type CaseYaml,
 } from "./case.js";
@@ -20,10 +22,15 @@ export {
   formToCaseYaml,
   formToYamlString,
   importPlainTestCase,
+  isEmptyExpected,
+  looksLikePrecondition,
   suggestSlug,
   type CaseFormModel,
   type CaseFormStep,
+  type CaseFormStepKind,
   type PlainImportResult,
+  type ScrollDirection,
+  type ScrollType,
 } from "./plain-case.js";
 export {
   OnCaseFailSchema,
@@ -46,6 +53,9 @@ export {
   CasePrioritySchema,
   CreateRunSchema,
   GenerateCaseSchema,
+  ImportJiraCasesSchema,
+  ImportJiraCaseResultSchema,
+  ImportJiraCasesResponseSchema,
   type HealthResponse,
   type SessionStatus,
   type UpdateSettings,
@@ -53,5 +63,8 @@ export {
   type CasePriority,
   type CreateRun,
   type GenerateCaseRequest,
+  type ImportJiraCasesRequest,
+  type ImportJiraCaseResult,
+  type ImportJiraCasesResponse,
 } from "./api.js";
 

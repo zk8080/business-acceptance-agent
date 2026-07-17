@@ -62,7 +62,8 @@ business-acceptance-agent/
 ├── db/
 │   └── migrations/
 │       ├── 001_initial.sql
-│       └── 002_case_meta.sql    # priority / summary / group_key
+│       ├── 002_case_meta.sql    # priority / summary / group_key
+│       └── 003_cases_source_ref_unique.sql  # Jira source_ref 活跃唯一
 │
 ├── apps/
 │   ├── daemon/                  # HTTP + JobWorker + composition root
@@ -77,6 +78,7 @@ business-acceptance-agent/
     ├── drivers/                 # @baa/drivers  CDP attach、Chrome launch、Midscene/Noop/Stub
     ├── tools/                   # @baa/tools    browser/ui 门面
     ├── skills/                  # @baa/skills   session_ready / verify_* / generate
+    ├── sources/                 # @baa/sources  外部源（Jira REST + normalize）
     ├── core/                    # @baa/core     JobWorker / execute / workbench / services
     ├── llm/                     # @baa/llm      OpenAI-compatible 生成客户端
     └── api-client/              # @baa/api-client  供 web + cli
@@ -309,7 +311,8 @@ Root scripts 示例：
 8. api-client                                      ✅
 9. apps/cli + apps/web 工作台主路径                ✅
 10. llm 包 + 设置分 tab                            ✅
-11. （后）Jira source / Reason v2                  未做
+11. Jira source（REST + 多 key 导入）              ✅ Phase 1
+12. （后）Reason v2 / JQL bulk                     未做
 ```
 
 ---

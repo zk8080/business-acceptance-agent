@@ -72,6 +72,9 @@ importers:
       '@baa/skills':
         specifier: workspace:*
         version: link:../../packages/skills
+      '@baa/sources':
+        specifier: workspace:*
+        version: link:../../packages/sources
       '@baa/tools':
         specifier: workspace:*
         version: link:../../packages/tools
@@ -168,6 +171,9 @@ importers:
       '@baa/skills':
         specifier: workspace:*
         version: link:../skills
+      '@baa/sources':
+        specifier: workspace:*
+        version: link:../sources
       '@baa/tools':
         specifier: workspace:*
         version: link:../tools
@@ -303,6 +309,22 @@ importers:
         specifier: workspace:*
         version: link:../tools
     devDependencies:
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.1)
+
+  packages/sources:
+    dependencies:
+      '@baa/schema':
+        specifier: workspace:*
+        version: link:../schema
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
       typescript:
         specifier: ^5.7.2
         version: 5.9.3

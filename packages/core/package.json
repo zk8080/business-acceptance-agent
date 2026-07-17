@@ -21,6 +21,7 @@
     "@baa/ports": "workspace:*",
     "@baa/schema": "workspace:*",
     "@baa/skills": "workspace:*",
+    "@baa/sources": "workspace:*",
     "@baa/tools": "workspace:*",
     "ulid": "^2.4.0",
     "yaml": "^2.9.0"

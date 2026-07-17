@@ -4,6 +4,7 @@ import { DomainError } from "@baa/core";
 import {
   CreateRunSchema,
   GenerateCaseSchema,
+  ImportJiraCasesSchema,
   UpdateSettingsSchema,
   UpsertCaseSchema,
 } from "@baa/schema";
@@ -141,6 +142,22 @@ export function createHttpApp(ctx: DaemonContext): Hono {
       );
     }
     const result = await ctx.services.generateCase(parsed.data);
+    return c.json(result);
+  });
+
+  app.post("/api/cases/import/jira", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = ImportJiraCasesSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues.map((i) => i.message).join("; "),
+          code: "VALIDATION_FAILED",
+        },
+        400,
+      );
+    }
+    const result = await ctx.services.importJiraCases(parsed.data);
     return c.json(result);
   });
 

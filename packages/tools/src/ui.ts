@@ -2,6 +2,7 @@ import type {
   AssertParams,
   InputParams,
   QueryParams,
+  ScrollParams,
   UiDriver,
   WaitParams,
 } from "@baa/ports";
@@ -12,6 +13,7 @@ export interface UiTools {
   assert(params: AssertParams): Promise<void>;
   query(params: QueryParams): Promise<string | null>;
   wait(params: WaitParams): Promise<void>;
+  scroll(params: ScrollParams): Promise<void>;
   screenshot(label?: string): Promise<string | null>;
   /** Flush driver resources / reports after a suite. */
   finalize(): Promise<string | null>;
@@ -31,6 +33,7 @@ export function createUiTools(
     assert: (params) => driver.assert(params),
     query: (params) => driver.query(params),
     wait: (params) => driver.wait(params),
+    scroll: (params) => driver.scroll(params),
     screenshot: (label) => driver.screenshot(label),
     finalize: async () => {
       if (driver.finalize) return driver.finalize();

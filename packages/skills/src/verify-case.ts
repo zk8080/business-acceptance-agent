@@ -63,6 +63,10 @@ async function runStep(ui: UiTools, step: CaseStep): Promise<string | null> {
     }
     return null;
   }
+  if ("scroll" in step) {
+    await ui.scroll(step.scroll);
+    return null;
+  }
   throw new Error(`Unknown step type: ${JSON.stringify(step)}`);
 }
 

@@ -40,12 +40,38 @@ const WaitStepSchema = z.object({
   ]),
 });
 
+export const ScrollDirectionSchema = z.enum(["up", "down", "left", "right"]);
+export const ScrollTypeSchema = z.enum([
+  "singleAction",
+  "scrollToBottom",
+  "scrollToTop",
+  "scrollToRight",
+  "scrollToLeft",
+]);
+
+/**
+ * Midscene aiScroll — scroll page or a container (e.g. dialog form).
+ * Prefer `target` for in-dialog scroll so the page body is not scrolled.
+ */
+const ScrollStepSchema = z.object({
+  scroll: z.object({
+    /** Natural-language locate for scroll container; omit = page/viewport */
+    target: z.string().min(1).optional(),
+    direction: ScrollDirectionSchema.optional(),
+    scrollType: ScrollTypeSchema.optional(),
+    distance: z.number().positive().optional(),
+    /** After scroll, wait until this is true (aiWaitFor) */
+    until: z.string().min(1).optional(),
+  }),
+});
+
 export const CaseStepSchema = z.union([
   ActStepSchema,
   InputStepSchema,
   AssertStepSchema,
   QueryStepSchema,
   WaitStepSchema,
+  ScrollStepSchema,
 ]);
 
 export type CaseStep = z.infer<typeof CaseStepSchema>;

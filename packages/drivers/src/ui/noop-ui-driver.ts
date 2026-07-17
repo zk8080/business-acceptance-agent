@@ -2,6 +2,7 @@ import type {
   AssertParams,
   InputParams,
   QueryParams,
+  ScrollParams,
   UiDriver,
   WaitParams,
 } from "@baa/ports";
@@ -36,6 +37,12 @@ export class NoopUiDriver implements UiDriver {
       await new Promise((r) => setTimeout(r, Math.min(ms, 5_000)));
     }
     this.log.push(`wait:${JSON.stringify(params)}`);
+  }
+
+  async scroll(params: ScrollParams): Promise<void> {
+    this.log.push(
+      `scroll:${params.target ?? ""}:${params.direction ?? "down"}:${params.until ?? ""}`,
+    );
   }
 
   async screenshot(label?: string): Promise<string | null> {

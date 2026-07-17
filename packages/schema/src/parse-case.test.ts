@@ -36,4 +36,21 @@ steps: []
 `);
     expect(result.ok).toBe(false);
   });
+
+  it("parses scroll step", () => {
+    const result = parseCaseYaml(`
+id: with-scroll
+name: 弹窗滚动
+steps:
+  - act: 打开弹窗
+  - scroll:
+      target: 弹窗表单区域
+      direction: down
+      until: 合同编号可见
+  - assert: 弹窗中显示合同编号
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(stepTypeOf(result.data.steps[1]!)).toBe("scroll");
+  });
 });

@@ -94,7 +94,7 @@ export function resolveGeneratorConfig(
     apiKey,
     model,
     temperature: Number(env("BAA_GENERATOR_TEMPERATURE") ?? "0.2"),
-    timeoutMs: Number(env("BAA_GENERATOR_TIMEOUT_MS") ?? "60000"),
+    timeoutMs: Number(env("BAA_GENERATOR_TIMEOUT_MS") ?? "600000"),
     source,
   };
 }
@@ -133,7 +133,7 @@ export function createOpenAICompatibleClient(
       const controller = new AbortController();
       const timer = setTimeout(
         () => controller.abort(),
-        config.timeoutMs ?? 60_000,
+        config.timeoutMs ?? 600_000,
       );
       try {
         const res = await fetch(url, {

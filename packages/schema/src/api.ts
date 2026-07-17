@@ -58,6 +58,15 @@ export const UpdateSettingsSchema = z.object({
   app_display_name: z.string().optional(),
   smoke_suite_id: z.string().optional(),
   full_suite_id: z.string().optional(),
+  /** Jira import (SynapseRT) */
+  jira_base_url: z.string().optional(),
+  jira_username: z.string().optional(),
+  jira_api_token: z.string().optional(),
+  clear_jira_api_token: z.boolean().optional(),
+  jira_field_priority: z.string().optional(),
+  jira_field_suite: z.string().optional(),
+  jira_field_precondition: z.string().optional(),
+  jira_test_issue_type_name: z.string().optional(),
 });
 
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;
@@ -99,4 +108,53 @@ export const GenerateCaseSchema = z.object({
 });
 
 export type GenerateCaseRequest = z.infer<typeof GenerateCaseSchema>;
+
+export const ImportJiraCasesSchema = z.object({
+  /** Free text: keys and/or browse URLs, one per line or space-separated */
+  text: z.string().optional(),
+  keys: z.array(z.string()).optional(),
+  /** default update — unique source_ref */
+  onExists: z.enum(["update", "skip", "fail"]).optional(),
+  /** default false — batch stays deterministic */
+  allowLlmFallback: z.boolean().optional(),
+});
+
+export type ImportJiraCasesRequest = z.infer<typeof ImportJiraCasesSchema>;
+
+export const ImportJiraCaseResultSchema = z.object({
+  key: z.string(),
+  ok: z.boolean(),
+  action: z.enum(["created", "updated", "skipped"]).optional(),
+  caseId: z.string().optional(),
+  slug: z.string().optional(),
+  name: z.string().optional(),
+  warnings: z.array(z.string()).optional(),
+  mappingSource: z
+    .enum(["synapse_steps", "llm_fallback", "rules_fallback"])
+    .optional(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+    })
+    .optional(),
+});
+
+export type ImportJiraCaseResult = z.infer<typeof ImportJiraCaseResultSchema>;
+
+export const ImportJiraCasesResponseSchema = z.object({
+  summary: z.object({
+    total: z.number().int(),
+    created: z.number().int(),
+    updated: z.number().int(),
+    skipped: z.number().int(),
+    failed: z.number().int(),
+    cancelled: z.number().int().optional(),
+  }),
+  results: z.array(ImportJiraCaseResultSchema),
+});
+
+export type ImportJiraCasesResponse = z.infer<
+  typeof ImportJiraCasesResponseSchema
+>;
 

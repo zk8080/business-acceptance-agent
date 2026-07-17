@@ -22,6 +22,11 @@ function mockUi(): UiTools & { calls: string[] } {
     async wait(params) {
       calls.push(`wait:${params.ms ?? params.for ?? ""}`);
     },
+    async scroll(params) {
+      calls.push(
+        `scroll:${params.target ?? ""}:${params.direction ?? "down"}`,
+      );
+    },
     async screenshot() {
       return null;
     },
@@ -48,10 +53,18 @@ steps:
   - assert: "B"
   - wait:
       ms: 1
+  - scroll:
+      target: "弹窗表单"
+      direction: down
 `,
     });
     expect(result.passed).toBe(true);
-    expect(ui.calls).toEqual(["act:A", "assert:B", "wait:1"]);
+    expect(ui.calls).toEqual([
+      "act:A",
+      "assert:B",
+      "wait:1",
+      "scroll:弹窗表单:down",
+    ]);
   });
 
   it("stops on failure", async () => {

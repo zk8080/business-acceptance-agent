@@ -1,0 +1,23 @@
+[
+  {
+    "ID": 101,
+    "tcId": 55,
+    "step": "打开项目进度配置页",
+    "expectedResult": "页面加载成功",
+    "sequenceNumber": 1
+  },
+  {
+    "ID": 102,
+    "tcId": 55,
+    "step": "账号具备编辑权限",
+    "expectedResult": "",
+    "sequenceNumber": 2
+  },
+  {
+    "ID": 103,
+    "tcId": 55,
+    "step": "配置指标「有效受试者数达到X例」且当前有效受试者数≥X",
+    "expectedResult": "系统判定为满足",
+    "sequenceNumber": 3
+  }
+]

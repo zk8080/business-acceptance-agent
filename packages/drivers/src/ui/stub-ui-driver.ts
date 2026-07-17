@@ -2,6 +2,7 @@ import type {
   AssertParams,
   InputParams,
   QueryParams,
+  ScrollParams,
   UiDriver,
   WaitParams,
 } from "@baa/ports";
@@ -31,6 +32,10 @@ export class StubUiDriver implements UiDriver {
     if (ms > 0) {
       await new Promise((r) => setTimeout(r, Math.min(ms, 30_000)));
     }
+  }
+
+  async scroll(_params: ScrollParams): Promise<void> {
+    throw new Error("UiDriver not implemented: Midscene wiring pending");
   }
 
   async screenshot(_label?: string): Promise<string | null> {

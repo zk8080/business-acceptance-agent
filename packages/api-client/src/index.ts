@@ -207,6 +207,38 @@ export function createClient(options: BaaClientOptions) {
         body: JSON.stringify(body),
       });
     },
+    importJiraCases(body: {
+      text?: string;
+      keys?: string[];
+      onExists?: "update" | "skip" | "fail";
+      allowLlmFallback?: boolean;
+    }): Promise<{
+      summary: {
+        total: number;
+        created: number;
+        updated: number;
+        skipped: number;
+        failed: number;
+        cancelled?: number;
+      };
+      results: Array<{
+        key: string;
+        ok: boolean;
+        action?: "created" | "updated" | "skipped";
+        caseId?: string;
+        slug?: string;
+        name?: string;
+        warnings?: string[];
+        mappingSource?: string;
+        error?: { code: string; message: string };
+      }>;
+    }> {
+      return request("/api/cases/import/jira", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    },
     listSuites(): Promise<{ items: unknown[] }> {
       return request("/api/suites");
     },

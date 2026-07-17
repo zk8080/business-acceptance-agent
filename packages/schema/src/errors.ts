@@ -7,6 +7,19 @@ export const ErrorCode = {
   GENERATOR_FAILED: "GENERATOR_FAILED",
   INTERNAL: "INTERNAL",
   DAEMON_UNAVAILABLE: "DAEMON_UNAVAILABLE",
+  /** Jira baseUrl/username/token incomplete */
+  JIRA_NOT_CONFIGURED: "JIRA_NOT_CONFIGURED",
+  /** 401/403 from Jira */
+  JIRA_AUTH_FAILED: "JIRA_AUTH_FAILED",
+  JIRA_ISSUE_NOT_FOUND: "JIRA_ISSUE_NOT_FOUND",
+  JIRA_WRONG_ISSUE_TYPE: "JIRA_WRONG_ISSUE_TYPE",
+  /** No executable steps after normalize */
+  JIRA_STEPS_EMPTY: "JIRA_STEPS_EMPTY",
+  JIRA_INVALID_ISSUE: "JIRA_INVALID_ISSUE",
+  JIRA_NETWORK_ERROR: "JIRA_NETWORK_ERROR",
+  JIRA_UPSTREAM_ERROR: "JIRA_UPSTREAM_ERROR",
+  /** Wall-clock budget exceeded for remaining keys */
+  JIRA_IMPORT_CANCELLED: "JIRA_IMPORT_CANCELLED",
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

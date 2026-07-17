@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 
 type UiDriverMode = "midscene" | "noop" | "stub";
-type SettingsTab = "session" | "midscene" | "generator";
+type SettingsTab = "session" | "midscene" | "generator" | "jira";
 
 const TABS: { id: SettingsTab; label: string; desc: string }[] = [
   { id: "session", label: "会话与执行", desc: "CDP、业务页、Driver、Suite" },
   { id: "midscene", label: "Midscene", desc: "真 UI 执行模型" },
   { id: "generator", label: "生成模型", desc: "用例 LLM 生成" },
+  { id: "jira", label: "Jira", desc: "测试用例导入" },
 ];
 
 function Field({
@@ -64,6 +65,12 @@ export function SettingsPage() {
   const [suites, setSuites] = useState<
     { id: string; slug: string; name: string }[]
   >([]);
+
+  const [jiraBaseUrl, setJiraBaseUrl] = useState("");
+  const [jiraUsername, setJiraUsername] = useState("");
+  const [jiraApiToken, setJiraApiToken] = useState("");
+  const [clearJiraToken, setClearJiraToken] = useState(false);
+  const [jiraTokenHint, setJiraTokenHint] = useState<string | null>(null);
 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +149,15 @@ export function SettingsPage() {
         if (typeof s.full_suite_id === "string") {
           setFullSuiteId(s.full_suite_id);
         }
+        if (typeof s.jira_base_url === "string" && s.jira_base_url) {
+          setJiraBaseUrl(s.jira_base_url);
+        }
+        if (typeof s.jira_username === "string" && s.jira_username) {
+          setJiraUsername(s.jira_username);
+        }
+        if (typeof s.jira_api_token_hint === "string") {
+          setJiraTokenHint(s.jira_api_token_hint);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "加载失败");
       }
@@ -159,6 +175,11 @@ export function SettingsPage() {
       setMidKeyHint(next.midscene_api_key_hint);
     } else {
       setMidKeyHint(null);
+    }
+    if (typeof next.jira_api_token_hint === "string") {
+      setJiraTokenHint(next.jira_api_token_hint);
+    } else {
+      setJiraTokenHint(null);
     }
   }
 
@@ -200,7 +221,7 @@ export function SettingsPage() {
         } else if (midsceneApiKey.trim()) {
           payload.midscene_api_key = midsceneApiKey.trim();
         }
-      } else {
+      } else if (which === "generator") {
         payload = {
           generator_base_url: generatorBaseUrl.trim(),
           generator_model: generatorModel.trim(),
@@ -209,6 +230,16 @@ export function SettingsPage() {
           payload.clear_generator_api_key = true;
         } else if (generatorApiKey.trim()) {
           payload.generator_api_key = generatorApiKey.trim();
+        }
+      } else {
+        payload = {
+          jira_base_url: jiraBaseUrl.trim(),
+          jira_username: jiraUsername.trim(),
+        };
+        if (clearJiraToken) {
+          payload.clear_jira_api_token = true;
+        } else if (jiraApiToken.trim()) {
+          payload.jira_api_token = jiraApiToken.trim();
         }
       }
 
@@ -222,6 +253,10 @@ export function SettingsPage() {
       if (which === "generator") {
         setGeneratorApiKey("");
         setClearApiKey(false);
+      }
+      if (which === "jira") {
+        setJiraApiToken("");
+        setClearJiraToken(false);
       }
 
       const tabLabel =
@@ -239,6 +274,12 @@ export function SettingsPage() {
             ? "生成模型就绪。"
             : "生成模型未就绪（需 API Key + Model）。",
         );
+      } else if (which === "jira") {
+        parts.push(
+          next.jira_configured
+            ? "Jira 就绪，可在用例资产页批量导入。"
+            : "Jira 未就绪（需 Base URL + 用户名 + Token）。",
+        );
       } else if (uiDriverMode === "noop") {
         parts.push("当前 Driver 为 noop 调试模式。");
       }
@@ -252,6 +293,7 @@ export function SettingsPage() {
 
   const midReady = Boolean(settings?.midscene_configured);
   const genReady = Boolean(settings?.generator_configured);
+  const jiraReady = Boolean(settings?.jira_configured);
 
   function tabBadge(id: SettingsTab): { text: string; cls: string } | null {
     if (id === "session") {
@@ -272,6 +314,11 @@ export function SettingsPage() {
     }
     if (id === "generator") {
       return genReady
+        ? { text: "就绪", cls: "ok" }
+        : { text: "未就绪", cls: "bad" };
+    }
+    if (id === "jira") {
+      return jiraReady
         ? { text: "就绪", cls: "ok" }
         : { text: "未就绪", cls: "bad" };
     }
@@ -594,6 +641,85 @@ export function SettingsPage() {
                 onClick={() => void saveTab("generator")}
               >
                 {saving && tab === "generator" ? "保存中…" : "保存本页"}
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {tab === "jira" ? (
+          <section
+            className="settings-panel settings-panel-tab"
+            role="tabpanel"
+            id="settings-panel-jira"
+            aria-labelledby="settings-tab-jira"
+          >
+            <p className="settings-panel-desc">
+              直连 Jira REST 导入「测试用例」（SynapseRT 步骤）。Token 仅存本机，不进用例 YAML。
+              {jiraTokenHint ? ` 已存 Token ${jiraTokenHint}。` : ""}
+              {settings?.jira_source
+                ? ` 来源：${String(settings.jira_source)}。`
+                : ""}
+            </p>
+            <div className="settings-fields">
+              <Field label="Base URL" hint="如 https://jira.example.com">
+                <input
+                  value={jiraBaseUrl}
+                  onChange={(e) => setJiraBaseUrl(e.target.value)}
+                  placeholder="https://jira.example.com"
+                  className="mono"
+                />
+              </Field>
+              <Field label="用户名 / 邮箱">
+                <input
+                  value={jiraUsername}
+                  onChange={(e) => setJiraUsername(e.target.value)}
+                  placeholder="you@example.com"
+                  className="mono"
+                  autoComplete="username"
+                />
+              </Field>
+              <Field
+                label="API Token / 密码"
+                hint={
+                  jiraTokenHint
+                    ? `已存 ${jiraTokenHint}，留空不改`
+                    : "仅本机"
+                }
+              >
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={jiraApiToken}
+                  onChange={(e) => {
+                    setJiraApiToken(e.target.value);
+                    setClearJiraToken(false);
+                  }}
+                  placeholder={jiraTokenHint ? "输入新 Token 覆盖" : "token"}
+                  className="mono"
+                />
+              </Field>
+              {jiraTokenHint ? (
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={clearJiraToken}
+                    onChange={(e) => {
+                      setClearJiraToken(e.target.checked);
+                      if (e.target.checked) setJiraApiToken("");
+                    }}
+                  />
+                  <span>清除已存 Token，回退环境变量</span>
+                </label>
+              ) : null}
+            </div>
+            <div className="settings-panel-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={saving}
+                onClick={() => void saveTab("jira")}
+              >
+                {saving && tab === "jira" ? "保存中…" : "保存本页"}
               </button>
             </div>
           </section>

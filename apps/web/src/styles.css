@@ -1412,6 +1412,73 @@ pre {
   margin-top: 0.55rem;
 }
 
+.assets-step.is-scroll {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #eff6ff 0%, var(--surface) 40%);
+}
+
+.assets-step-tag {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
+  margin-right: auto;
+}
+
+.assets-import-modes {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.65rem;
+}
+
+.assets-import-modes button {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
+.assets-import-modes button.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.assets-jira-results {
+  margin-top: 0.75rem;
+  max-height: 14rem;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.assets-jira-results table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.assets-jira-results th,
+.assets-jira-results td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.assets-jira-results th {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+}
+
 .page-main:has(.assets-page) {
   max-width: min(1280px, 100%);
 }

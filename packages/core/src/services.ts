@@ -14,15 +14,36 @@ import {
   type CaseFormModel,
   type CreateRun,
   type GenerateCaseRequest,
+  type ImportJiraCaseResult,
+  type ImportJiraCasesRequest,
+  type ImportJiraCasesResponse,
   type SessionStatus,
   type UpdateSettings,
   type UpsertCase,
 } from "@baa/schema";
 import { generateCaseFromPlain, sessionReady, type LlmComplete } from "@baa/skills";
+import {
+  DEFAULT_JIRA_FIELDS,
+  DEFAULT_TEST_ISSUE_TYPE_NAME,
+  JIRA_IMPORT_MAX_KEYS,
+  JiraHttpError,
+  NormalizeError,
+  ensureYamlId,
+  normalizeJiraIssue,
+  normalizedToYamlBody,
+  parseJiraKeys,
+  resolveJiraConfig,
+  suggestedSlugFromKey,
+  type JiraConfig,
+  type JiraRestClient,
+} from "@baa/sources";
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import type { JobWorker } from "./job-worker.js";
 import { buildWorkbench, type WorkbenchResponse } from "./workbench.js";
+
+const JIRA_IMPORT_CONCURRENCY = 2;
+const JIRA_IMPORT_MAX_DURATION_MS = 90_000;
 
 export interface ResolveUiOptions {
   runId?: string;
@@ -63,6 +84,12 @@ export interface AppContext {
    * Wired at daemon composition root (drivers).
    */
   launchChromeWithCdp?: (cdpUrl: string) => Promise<LaunchChromeResult>;
+  /**
+   * Resolve Jira REST client from latest settings + env.
+   * Returns null when not configured.
+   */
+  resolveJira?: () => Promise<JiraRestClient | null>;
+  resolveJiraConfig?: () => Promise<JiraConfig | null>;
 }
 
 export interface CaseDetail {
@@ -219,6 +246,9 @@ export interface AppServices {
     model: string | null;
     case?: CaseDetail;
   }>;
+  importJiraCases(
+    input: ImportJiraCasesRequest,
+  ): Promise<ImportJiraCasesResponse>;
   getWorkbench(): Promise<WorkbenchResponse>;
 }
 
@@ -746,7 +776,7 @@ export function createAppServices(ctx: AppContext): AppServices {
           null,
         midscene_api_key_set: Boolean(midKey) || Boolean(process.env.MIDSCENE_MODEL_API_KEY || process.env.BAA_MIDSCENE_API_KEY),
         midscene_api_key_hint: midKeyHint,
-        jira_configured: all.jira_configured === "true",
+        ...jiraPublicSettings(all),
         generator_configured: llm.configured,
         generator_model:
           all.generator_model || llm.model || null,
@@ -801,6 +831,10 @@ export function createAppServices(ctx: AppContext): AppServices {
       }
     },
 
+    async importJiraCases(input) {
+      return importJiraCasesImpl(ctx, this, input);
+    },
+
     async updateSettings(input) {
       const hasAny =
         input.cdp_url !== undefined ||
@@ -818,7 +852,15 @@ export function createAppServices(ctx: AppContext): AppServices {
         input.clear_midscene_api_key !== undefined ||
         input.app_display_name !== undefined ||
         input.smoke_suite_id !== undefined ||
-        input.full_suite_id !== undefined;
+        input.full_suite_id !== undefined ||
+        input.jira_base_url !== undefined ||
+        input.jira_username !== undefined ||
+        input.jira_api_token !== undefined ||
+        input.clear_jira_api_token !== undefined ||
+        input.jira_field_priority !== undefined ||
+        input.jira_field_suite !== undefined ||
+        input.jira_field_precondition !== undefined ||
+        input.jira_test_issue_type_name !== undefined;
       if (!hasAny) {
         throw new DomainError(
           ErrorCode.VALIDATION_FAILED,
@@ -912,6 +954,44 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (input.full_suite_id !== undefined) {
         await ctx.settings.set("full_suite_id", input.full_suite_id.trim());
       }
+      if (input.jira_base_url !== undefined) {
+        await ctx.settings.set("jira_base_url", input.jira_base_url.trim());
+      }
+      if (input.jira_username !== undefined) {
+        await ctx.settings.set("jira_username", input.jira_username.trim());
+      }
+      if (input.clear_jira_api_token) {
+        await ctx.settings.set("jira_api_token", "");
+      } else if (
+        input.jira_api_token !== undefined &&
+        input.jira_api_token.trim() !== ""
+      ) {
+        await ctx.settings.set("jira_api_token", input.jira_api_token.trim());
+      }
+      if (input.jira_field_priority !== undefined) {
+        await ctx.settings.set(
+          "jira_field_priority",
+          input.jira_field_priority.trim(),
+        );
+      }
+      if (input.jira_field_suite !== undefined) {
+        await ctx.settings.set(
+          "jira_field_suite",
+          input.jira_field_suite.trim(),
+        );
+      }
+      if (input.jira_field_precondition !== undefined) {
+        await ctx.settings.set(
+          "jira_field_precondition",
+          input.jira_field_precondition.trim(),
+        );
+      }
+      if (input.jira_test_issue_type_name !== undefined) {
+        await ctx.settings.set(
+          "jira_test_issue_type_name",
+          input.jira_test_issue_type_name.trim(),
+        );
+      }
       return this.getSettingsPublic();
     },
 
@@ -926,6 +1006,391 @@ export function createAppServices(ctx: AppContext): AppServices {
       });
     },
   };
+}
+
+function jiraPublicSettings(
+  all: Record<string, string>,
+): Record<string, string | boolean | null> {
+  const cfg = resolveJiraConfig({
+    baseUrl: all.jira_base_url,
+    username: all.jira_username,
+    apiToken: all.jira_api_token,
+    fieldPriority: all.jira_field_priority,
+    fieldSuite: all.jira_field_suite,
+    fieldPrecondition: all.jira_field_precondition,
+    testIssueTypeName: all.jira_test_issue_type_name,
+  });
+  const storedToken = all.jira_api_token ?? "";
+  const envToken = Boolean(
+    process.env.BAA_JIRA_API_TOKEN?.trim() || process.env.JIRA_API_TOKEN?.trim(),
+  );
+  const tokenHint =
+    storedToken.length > 4
+      ? `****${storedToken.slice(-4)}`
+      : storedToken
+        ? "****"
+        : null;
+
+  return {
+    jira_configured: Boolean(cfg),
+    jira_base_url: cfg?.baseUrl ?? all.jira_base_url ?? null,
+    jira_username: cfg?.username ?? all.jira_username ?? null,
+    jira_api_token_set: Boolean(storedToken) || envToken,
+    jira_api_token_hint: tokenHint,
+    jira_source: cfg?.source ?? null,
+    jira_field_priority:
+      all.jira_field_priority || cfg?.fields.priority || DEFAULT_JIRA_FIELDS.priority,
+    jira_field_suite:
+      all.jira_field_suite || cfg?.fields.suite || DEFAULT_JIRA_FIELDS.suite,
+    jira_field_precondition:
+      all.jira_field_precondition ||
+      cfg?.fields.precondition ||
+      DEFAULT_JIRA_FIELDS.precondition,
+    jira_test_issue_type_name:
+      all.jira_test_issue_type_name ||
+      cfg?.testIssueTypeName ||
+      DEFAULT_TEST_ISSUE_TYPE_NAME,
+  };
+}
+
+function mapJiraErrToItemError(err: unknown): { code: string; message: string } {
+  if (err instanceof DomainError) {
+    return { code: err.code, message: err.message };
+  }
+  if (err instanceof NormalizeError) {
+    return { code: err.code, message: err.message };
+  }
+  if (err instanceof JiraHttpError) {
+    return { code: err.code, message: err.message };
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return { code: ErrorCode.INTERNAL, message };
+}
+
+async function allocSlug(
+  cases: CaseRepo,
+  key: string,
+): Promise<string> {
+  const base = suggestedSlugFromKey(key);
+  const existing = await cases.getBySlug(base);
+  if (!existing) return base;
+  return `${base}-${ulid().slice(-6).toLowerCase()}`;
+}
+
+async function persistJiraCase(
+  ctx: AppContext,
+  services: Pick<AppServices, "createCase">,
+  input: {
+    yamlBody: string;
+    name: string;
+    priority: "p0" | "p1" | "p2";
+    summary: string | null;
+    groupKey: string | null;
+    sourceRef: string;
+    sourceUrl: string;
+    onExists: "update" | "skip" | "fail";
+  },
+): Promise<{ action: "created" | "updated" | "skipped"; case: CaseDetail }> {
+  const parsed0 = parseCaseYaml(input.yamlBody);
+  if (!parsed0.ok) {
+    throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed0.error, 400);
+  }
+
+  const active = await ctx.cases.getBySourceRef(
+    "jira_test_case",
+    input.sourceRef,
+  );
+  if (active) {
+    if (input.onExists === "skip") {
+      return { action: "skipped", case: toCaseDetail(active) };
+    }
+    if (input.onExists === "fail") {
+      throw new DomainError(
+        ErrorCode.VALIDATION_FAILED,
+        `已存在: ${input.sourceRef}`,
+        409,
+      );
+    }
+    const yamlBody = ensureYamlId(input.yamlBody, active.slug);
+    const reparse = parseCaseYaml(yamlBody);
+    if (!reparse.ok) {
+      throw new DomainError(ErrorCode.VALIDATION_FAILED, reparse.error, 400);
+    }
+    const updated = await ctx.cases.update(active.id, {
+      name: input.name,
+      yamlBody,
+      sourceType: "jira_test_case",
+      sourceRef: input.sourceRef,
+      sourceUrl: input.sourceUrl,
+      priority: input.priority,
+      summary: input.summary,
+      groupKey: input.groupKey,
+      checksum: checksum(yamlBody),
+    });
+    return { action: "updated", case: toCaseDetail(updated) };
+  }
+
+  const deleted = await ctx.cases.getBySourceRef(
+    "jira_test_case",
+    input.sourceRef,
+    { includeDeleted: true },
+  );
+  if (deleted?.deletedAt) {
+    if (input.onExists === "skip") {
+      return { action: "skipped", case: toCaseDetail(deleted) };
+    }
+    if (input.onExists === "fail") {
+      throw new DomainError(
+        ErrorCode.VALIDATION_FAILED,
+        `已存在(已删除): ${input.sourceRef}`,
+        409,
+      );
+    }
+    await ctx.cases.restore(deleted.id);
+    const yamlBody = ensureYamlId(input.yamlBody, deleted.slug);
+    const reparse = parseCaseYaml(yamlBody);
+    if (!reparse.ok) {
+      throw new DomainError(ErrorCode.VALIDATION_FAILED, reparse.error, 400);
+    }
+    const updated = await ctx.cases.update(deleted.id, {
+      name: input.name,
+      yamlBody,
+      status: "active",
+      sourceType: "jira_test_case",
+      sourceRef: input.sourceRef,
+      sourceUrl: input.sourceUrl,
+      priority: input.priority,
+      summary: input.summary,
+      groupKey: input.groupKey,
+      checksum: checksum(yamlBody),
+    });
+    return { action: "updated", case: toCaseDetail(updated) };
+  }
+
+  const slug = await allocSlug(ctx.cases, input.sourceRef);
+  const yamlBody = ensureYamlId(input.yamlBody, slug);
+  const created = await services.createCase({
+    yamlBody,
+    status: "active",
+    sourceType: "jira_test_case",
+    sourceRef: input.sourceRef,
+    sourceUrl: input.sourceUrl,
+    priority: input.priority,
+    summary: input.summary,
+    groupKey: input.groupKey,
+  });
+  return { action: "created", case: created };
+}
+
+async function importJiraCasesImpl(
+  ctx: AppContext,
+  services: Pick<AppServices, "createCase">,
+  input: ImportJiraCasesRequest,
+): Promise<ImportJiraCasesResponse> {
+  if (!ctx.resolveJira || !ctx.resolveJiraConfig) {
+    throw new DomainError(
+      ErrorCode.JIRA_NOT_CONFIGURED,
+      "Jira 导入未接线（daemon 需注入 resolveJira）",
+      400,
+    );
+  }
+
+  const clientOrNull = await ctx.resolveJira();
+  const cfgOrNull = await ctx.resolveJiraConfig();
+  if (!clientOrNull || !cfgOrNull) {
+    throw new DomainError(
+      ErrorCode.JIRA_NOT_CONFIGURED,
+      "未配置 Jira（请在设置填写 Base URL / 用户名 / API Token，或设置 JIRA_* 环境变量）",
+      400,
+    );
+  }
+  const client: JiraRestClient = clientOrNull;
+  const cfg: JiraConfig = cfgOrNull;
+
+  const keys = parseJiraKeys({ text: input.text, keys: input.keys });
+  if (keys.length === 0) {
+    throw new DomainError(
+      ErrorCode.VALIDATION_FAILED,
+      "未解析到任何 Jira key（示例：EIMAGE-40842 或 browse URL）",
+      400,
+    );
+  }
+  if (keys.length > JIRA_IMPORT_MAX_KEYS) {
+    throw new DomainError(
+      ErrorCode.VALIDATION_FAILED,
+      `一次最多导入 ${JIRA_IMPORT_MAX_KEYS} 个 key，当前 ${keys.length}`,
+      400,
+    );
+  }
+
+  const onExists = input.onExists ?? "update";
+  const budgetCtrl = new AbortController();
+  const budgetTimer = setTimeout(
+    () => budgetCtrl.abort(),
+    JIRA_IMPORT_MAX_DURATION_MS,
+  );
+
+  // Auth probe (serial) — prefer myself
+  try {
+    await client.getMyself();
+  } catch (err) {
+    clearTimeout(budgetTimer);
+    if (err instanceof JiraHttpError && err.code === "JIRA_AUTH_FAILED") {
+      throw new DomainError(ErrorCode.JIRA_AUTH_FAILED, err.message, 400);
+    }
+    if (err instanceof JiraHttpError && err.code === "JIRA_NETWORK_ERROR") {
+      throw new DomainError(ErrorCode.JIRA_NETWORK_ERROR, err.message, 502);
+    }
+    // myself may 404 on some setups — fall back to first issue
+    try {
+      await client.getIssue(keys[0]!);
+    } catch (err2) {
+      if (err2 instanceof JiraHttpError && err2.code === "JIRA_AUTH_FAILED") {
+        throw new DomainError(ErrorCode.JIRA_AUTH_FAILED, err2.message, 400);
+      }
+      if (err2 instanceof JiraHttpError && err2.code === "JIRA_NETWORK_ERROR") {
+        throw new DomainError(ErrorCode.JIRA_NETWORK_ERROR, err2.message, 502);
+      }
+      // 404 on first key is ok — proceed; per-key will report
+    }
+  }
+
+  const results: ImportJiraCaseResult[] = new Array(keys.length);
+  let authFailRemaining = false;
+  let nextIndex = 0;
+
+  async function processOne(index: number, key: string): Promise<void> {
+    if (budgetCtrl.signal.aborted || authFailRemaining) {
+      results[index] = {
+        key,
+        ok: false,
+        error: {
+          code: authFailRemaining
+            ? ErrorCode.JIRA_AUTH_FAILED
+            : ErrorCode.JIRA_IMPORT_CANCELLED,
+          message: authFailRemaining
+            ? "鉴权失败，后续 key 已跳过"
+            : "导入超时或已取消",
+        },
+      };
+      return;
+    }
+
+    try {
+      const issue = await client.getIssue(key);
+      if (budgetCtrl.signal.aborted) {
+        results[index] = {
+          key,
+          ok: false,
+          error: {
+            code: ErrorCode.JIRA_IMPORT_CANCELLED,
+            message: "导入超时或已取消",
+          },
+        };
+        return;
+      }
+      const steps = await client.getTestCaseSteps(key);
+      const normalized = normalizeJiraIssue(issue, steps, cfg);
+      const draftSlug = suggestedSlugFromKey(normalized.key);
+      const yamlBody = normalizedToYamlBody(normalized, draftSlug);
+      const persisted = await persistJiraCase(ctx, services, {
+        yamlBody,
+        name: normalized.name,
+        priority: normalized.priority,
+        summary: normalized.summary,
+        groupKey: normalized.groupKey,
+        sourceRef: normalized.key,
+        sourceUrl: normalized.browseUrl,
+        onExists,
+      });
+      results[index] = {
+        key,
+        ok: true,
+        action: persisted.action,
+        caseId: persisted.case.id,
+        slug: persisted.case.slug,
+        name: persisted.case.name,
+        warnings: normalized.warnings,
+        mappingSource: normalized.mappingSource,
+      };
+    } catch (err) {
+      if (err instanceof JiraHttpError && err.code === "JIRA_AUTH_FAILED") {
+        authFailRemaining = true;
+      }
+      results[index] = {
+        key,
+        ok: false,
+        error: mapJiraErrToItemError(err),
+      };
+    }
+  }
+
+  async function worker(): Promise<void> {
+    while (true) {
+      if (budgetCtrl.signal.aborted || authFailRemaining) {
+        // drain remaining as cancelled
+        while (nextIndex < keys.length) {
+          const i = nextIndex++;
+          const key = keys[i]!;
+          if (!results[i]) {
+            results[i] = {
+              key,
+              ok: false,
+              error: {
+                code: authFailRemaining
+                  ? ErrorCode.JIRA_AUTH_FAILED
+                  : ErrorCode.JIRA_IMPORT_CANCELLED,
+                message: authFailRemaining
+                  ? "鉴权失败，后续 key 已跳过"
+                  : "导入超时或已取消",
+              },
+            };
+          }
+        }
+        return;
+      }
+      const i = nextIndex++;
+      if (i >= keys.length) return;
+      await processOne(i, keys[i]!);
+    }
+  }
+
+  try {
+    const pool = Array.from(
+      { length: Math.min(JIRA_IMPORT_CONCURRENCY, keys.length) },
+      () => worker(),
+    );
+    await Promise.all(pool);
+  } finally {
+    clearTimeout(budgetTimer);
+  }
+
+  // fill any holes
+  for (let i = 0; i < keys.length; i++) {
+    if (!results[i]) {
+      results[i] = {
+        key: keys[i]!,
+        ok: false,
+        error: {
+          code: ErrorCode.JIRA_IMPORT_CANCELLED,
+          message: "导入超时或已取消",
+        },
+      };
+    }
+  }
+
+  const summary = {
+    total: results.length,
+    created: results.filter((r) => r.action === "created").length,
+    updated: results.filter((r) => r.action === "updated").length,
+    skipped: results.filter((r) => r.action === "skipped").length,
+    failed: results.filter((r) => !r.ok).length,
+    cancelled: results.filter(
+      (r) => r.error?.code === ErrorCode.JIRA_IMPORT_CANCELLED,
+    ).length,
+  };
+
+  return { summary, results };
 }
 
 function statusLabelZh(status: string): string {
@@ -961,6 +1426,8 @@ function stepTypeLabelZh(stepType: string): string {
       return "查询";
     case "wait":
       return "等待";
+    case "scroll":
+      return "滚动";
     default:
       return stepType;
   }

@@ -19,6 +19,7 @@
     "@baa/ports": "workspace:*",
     "@baa/schema": "workspace:*",
     "@baa/skills": "workspace:*",
+    "@baa/sources": "workspace:*",
     "@baa/tools": "workspace:*",
     "@hono/node-server": "^1.13.7",
     "hono": "^4.6.14"

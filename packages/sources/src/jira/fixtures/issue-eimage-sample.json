@@ -1,0 +1,12 @@
+{
+  "key": "EIMAGE-40842",
+  "id": "589516",
+  "fields": {
+    "summary": "验证“有效受试者数达到X例”指标在当前有效受试者数≥X时触发判定为满足",
+    "issuetype": { "name": "测试用例" },
+    "description": null,
+    "customfield_12851": { "value": "P0" },
+    "customfield_12746": "AI生成/EIMAGE-40291",
+    "customfield_12859": "已登录业务系统\n具备项目管理权限"
+  }
+}

@@ -24,7 +24,19 @@ type CaseItem = {
 };
 
 type EditorView = "form" | "import" | "yaml";
+type ImportMode = "paste" | "jira";
 type Priority = "p0" | "p1" | "p2";
+
+type JiraImportRow = {
+  key: string;
+  ok: boolean;
+  action?: "created" | "updated" | "skipped";
+  caseId?: string;
+  slug?: string;
+  name?: string;
+  warnings?: string[];
+  error?: { code: string; message: string };
+};
 
 const GROUP_OPTIONS = [
   { value: "", label: "未分组" },
@@ -39,8 +51,23 @@ const GROUP_OPTIONS = [
 function newStep(): CaseFormStep {
   return {
     key: `s-${Math.random().toString(36).slice(2, 9)}`,
+    kind: "step",
     action: "",
     expected: "",
+  };
+}
+
+function newScrollStep(): CaseFormStep {
+  return {
+    key: `s-${Math.random().toString(36).slice(2, 9)}`,
+    kind: "scroll",
+    action: "",
+    expected: "",
+    scrollTarget: "弹窗表单区域",
+    scrollDirection: "down",
+    scrollType: "singleAction",
+    scrollDistance: "",
+    scrollUntil: "",
   };
 }
 
@@ -72,6 +99,10 @@ export function AssetsPage() {
   const [form, setForm] = useState<CaseFormModel>(() => emptyCaseForm());
   const [yamlBody, setYamlBody] = useState("");
   const [pasteText, setPasteText] = useState("");
+  const [importMode, setImportMode] = useState<ImportMode>("paste");
+  const [jiraText, setJiraText] = useState("");
+  const [jiraResults, setJiraResults] = useState<JiraImportRow[] | null>(null);
+  const [jiraSummary, setJiraSummary] = useState<string | null>(null);
   const [view, setView] = useState<EditorView>("form");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -346,6 +377,42 @@ export function AssetsPage() {
     }
   }
 
+  async function applyJiraImport() {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setWarnings([]);
+    setJiraResults(null);
+    setJiraSummary(null);
+    try {
+      const result = await api.importJiraCases({
+        text: jiraText,
+        onExists: "update",
+      });
+      setJiraResults(result.results as JiraImportRow[]);
+      const s = result.summary;
+      setJiraSummary(
+        `共 ${s.total}：新建 ${s.created} · 更新 ${s.updated} · 跳过 ${s.skipped} · 失败 ${s.failed}${
+          s.cancelled ? ` · 取消 ${s.cancelled}` : ""
+        }`,
+      );
+      await refresh();
+      const firstOk = result.results.find((r) => r.ok && r.caseId);
+      if (firstOk?.caseId) {
+        setSelectedId(firstOk.caseId);
+      }
+      setMessage(
+        s.failed === 0
+          ? `Jira 导入完成（已直接落库）。${s.created + s.updated > 0 ? "可在列表中打开编辑。" : ""}`
+          : `Jira 导入部分失败（成功项已保存）。详见下方结果。`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Jira 导入失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function updateStep(key: string, patch: Partial<CaseFormStep>) {
     setForm((f) => ({
       ...f,
@@ -355,6 +422,10 @@ export function AssetsPage() {
 
   function addStep() {
     setForm((f) => ({ ...f, steps: [...f.steps, newStep()] }));
+  }
+
+  function addScrollStep() {
+    setForm((f) => ({ ...f, steps: [...f.steps, newScrollStep()] }));
   }
 
   function removeStep(key: string) {
@@ -614,40 +685,127 @@ export function AssetsPage() {
           <div className="assets-dialog-body">
             {view === "import" ? (
               <div className="assets-import">
-                <p className="assets-import-lead">
-                  粘贴 Jira / 文档步骤，生成到表单后再核对保存。
-                </p>
-                <textarea
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                  rows={10}
-                  placeholder={`步骤 1\n  - 步骤：打开热线列表\n  - 期望结果：列表可见`}
-                  className="field-textarea mono assets-import-ta"
-                />
-                <div className="assets-import-actions">
+                <div className="assets-import-modes" role="tablist">
                   <button
                     type="button"
-                    className="primary"
-                    disabled={busy || !pasteText.trim()}
-                    onClick={() => void applyPasteLlm(false)}
+                    role="tab"
+                    className={importMode === "paste" ? "is-active" : ""}
+                    onClick={() => setImportMode("paste")}
                   >
-                    {busy ? "生成中…" : "AI 填入表单"}
+                    粘贴文本
                   </button>
                   <button
                     type="button"
-                    disabled={busy || !pasteText.trim()}
-                    onClick={() => void applyPasteLlm(true)}
+                    role="tab"
+                    className={importMode === "jira" ? "is-active" : ""}
+                    onClick={() => setImportMode("jira")}
                   >
-                    AI 生成并保存
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || !pasteText.trim()}
-                    onClick={applyPasteRules}
-                  >
-                    规则解析
+                    Jira 导入
                   </button>
                 </div>
+
+                {importMode === "paste" ? (
+                  <>
+                    <p className="assets-import-lead">
+                      粘贴文档 / Jira 风格步骤表，生成到表单后再核对保存。
+                    </p>
+                    <textarea
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      rows={10}
+                      placeholder={`步骤 1\n  - 步骤：打开热线列表\n  - 期望结果：列表可见`}
+                      className="field-textarea mono assets-import-ta"
+                    />
+                    <div className="assets-import-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy || !pasteText.trim()}
+                        onClick={() => void applyPasteLlm(false)}
+                      >
+                        {busy ? "生成中…" : "AI 填入表单"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !pasteText.trim()}
+                        onClick={() => void applyPasteLlm(true)}
+                      >
+                        AI 生成并保存
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !pasteText.trim()}
+                        onClick={applyPasteRules}
+                      >
+                        规则解析
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="assets-import-lead">
+                      粘贴多个 Jira key 或 browse URL（每行一个，最多 20）。将
+                      <strong>直接落库</strong>
+                      ；同 key 再次导入会更新已有用例。请先在「设置 → Jira」配置连接。
+                    </p>
+                    <textarea
+                      value={jiraText}
+                      onChange={(e) => setJiraText(e.target.value)}
+                      rows={8}
+                      placeholder={`EIMAGE-40842\nhttps://jira.example.com/browse/EIMAGE-40841`}
+                      className="field-textarea mono assets-import-ta"
+                    />
+                    <div className="assets-import-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy || !jiraText.trim()}
+                        onClick={() => void applyJiraImport()}
+                      >
+                        {busy ? "导入中…" : "从 Jira 导入并保存"}
+                      </button>
+                    </div>
+                    {jiraSummary ? (
+                      <p className="muted assets-import-lead">{jiraSummary}</p>
+                    ) : null}
+                    {jiraResults && jiraResults.length > 0 ? (
+                      <div className="assets-jira-results">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Key</th>
+                              <th>结果</th>
+                              <th>说明</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {jiraResults.map((r) => (
+                              <tr key={r.key}>
+                                <td className="mono">{r.key}</td>
+                                <td>
+                                  {r.ok
+                                    ? r.action === "created"
+                                      ? "新建"
+                                      : r.action === "updated"
+                                        ? "更新"
+                                        : "跳过"
+                                    : "失败"}
+                                </td>
+                                <td className="muted">
+                                  {r.ok
+                                    ? r.name ?? r.slug ?? ""
+                                    : r.error
+                                      ? `${r.error.code}: ${r.error.message}`
+                                      : ""}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
             ) : null}
 
@@ -761,18 +919,32 @@ export function AssetsPage() {
                 <div className="assets-steps-head">
                   <div>
                     <strong>步骤</strong>
-                    <span className="muted"> 做什么 / 应看到什么</span>
+                    <span className="muted">
+                      {" "}
+                      做什么 / 应看到什么；弹窗长表单可加「滚动」
+                    </span>
                   </div>
-                  <button type="button" onClick={addStep}>
-                    + 步骤
-                  </button>
+                  <div className="assets-step-ops">
+                    <button type="button" onClick={addStep}>
+                      + 步骤
+                    </button>
+                    <button type="button" onClick={addScrollStep}>
+                      + 滚动
+                    </button>
+                  </div>
                 </div>
 
                 <div className="assets-steps">
                   {form.steps.map((s, idx) => (
-                    <div className="assets-step" key={s.key}>
+                    <div
+                      className={`assets-step${s.kind === "scroll" ? " is-scroll" : ""}`}
+                      key={s.key}
+                    >
                       <div className="assets-step-bar">
                         <span className="assets-step-n">{idx + 1}</span>
+                        {s.kind === "scroll" ? (
+                          <span className="assets-step-tag">滚动</span>
+                        ) : null}
                         <div className="assets-step-ops">
                           <button
                             type="button"
@@ -797,30 +969,115 @@ export function AssetsPage() {
                           </button>
                         </div>
                       </div>
-                      <label className="field">
-                        <span>操作</span>
-                        <textarea
-                          className="field-textarea"
-                          rows={2}
-                          value={s.action}
-                          onChange={(e) =>
-                            updateStep(s.key, { action: e.target.value })
-                          }
-                          placeholder="点击该条记录的流水号"
-                        />
-                      </label>
-                      <label className="field">
-                        <span>期望（可空）</span>
-                        <textarea
-                          className="field-textarea"
-                          rows={2}
-                          value={s.expected}
-                          onChange={(e) =>
-                            updateStep(s.key, { expected: e.target.value })
-                          }
-                          placeholder="进入热线详情页"
-                        />
-                      </label>
+                      {s.kind === "scroll" ? (
+                        <>
+                          <label className="field">
+                            <span>滚动区域（建议写弹窗/表单）</span>
+                            <input
+                              value={s.scrollTarget ?? ""}
+                              onChange={(e) =>
+                                updateStep(s.key, {
+                                  scrollTarget: e.target.value,
+                                })
+                              }
+                              placeholder="弹窗表单区域"
+                            />
+                          </label>
+                          <div className="assets-form-grid">
+                            <label className="field">
+                              <span>方向</span>
+                              <select
+                                value={s.scrollDirection ?? "down"}
+                                onChange={(e) =>
+                                  updateStep(s.key, {
+                                    scrollDirection: e.target
+                                      .value as CaseFormStep["scrollDirection"],
+                                  })
+                                }
+                              >
+                                <option value="down">向下</option>
+                                <option value="up">向上</option>
+                                <option value="left">向左</option>
+                                <option value="right">向右</option>
+                              </select>
+                            </label>
+                            <label className="field">
+                              <span>方式</span>
+                              <select
+                                value={s.scrollType ?? "singleAction"}
+                                onChange={(e) =>
+                                  updateStep(s.key, {
+                                    scrollType: e.target
+                                      .value as CaseFormStep["scrollType"],
+                                  })
+                                }
+                              >
+                                <option value="singleAction">滚一段</option>
+                                <option value="scrollToBottom">滚到底</option>
+                                <option value="scrollToTop">滚到顶</option>
+                              </select>
+                            </label>
+                            <label className="field">
+                              <span>距离 px（可选）</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={s.scrollDistance ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  updateStep(s.key, {
+                                    scrollDistance: v
+                                      ? Number(v)
+                                      : "",
+                                  });
+                                }}
+                                placeholder="如 400"
+                              />
+                            </label>
+                          </div>
+                          <label className="field">
+                            <span>滚到可见（可选，滚完后等待）</span>
+                            <input
+                              value={s.scrollUntil ?? ""}
+                              onChange={(e) =>
+                                updateStep(s.key, {
+                                  scrollUntil: e.target.value,
+                                })
+                              }
+                              placeholder="合同编号字段可见"
+                            />
+                          </label>
+                        </>
+                      ) : (
+                        <>
+                          <label className="field">
+                            <span>操作</span>
+                            <textarea
+                              className="field-textarea"
+                              rows={2}
+                              value={s.action}
+                              onChange={(e) =>
+                                updateStep(s.key, { action: e.target.value })
+                              }
+                              placeholder="点击该条记录的流水号"
+                            />
+                          </label>
+                          <label className="field">
+                            <span>期望（可空）</span>
+                            <textarea
+                              className="field-textarea"
+                              rows={2}
+                              value={s.expected}
+                              onChange={(e) =>
+                                updateStep(s.key, {
+                                  expected: e.target.value,
+                                })
+                              }
+                              placeholder="进入热线详情页"
+                            />
+                          </label>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -26,6 +26,10 @@ import {
   createOpenAICompatibleClient,
   resolveGeneratorConfig,
 } from "@baa/llm";
+import {
+  createJiraRestClient,
+  resolveJiraConfig,
+} from "@baa/sources";
 import { createBrowserTools, createUiTools, type UiTools } from "@baa/tools";
 
 export interface DaemonContext {
@@ -115,6 +119,23 @@ export async function createDaemonContext(
     return createOpenAICompatibleClient(cfg);
   };
 
+  const resolveJiraConfigFn = async () =>
+    resolveJiraConfig({
+      baseUrl: await repos.settings.get("jira_base_url"),
+      username: await repos.settings.get("jira_username"),
+      apiToken: await repos.settings.get("jira_api_token"),
+      fieldPriority: await repos.settings.get("jira_field_priority"),
+      fieldSuite: await repos.settings.get("jira_field_suite"),
+      fieldPrecondition: await repos.settings.get("jira_field_precondition"),
+      testIssueTypeName: await repos.settings.get("jira_test_issue_type_name"),
+    });
+
+  const resolveJira = async () => {
+    const cfg = await resolveJiraConfigFn();
+    if (!cfg) return null;
+    return createJiraRestClient(cfg);
+  };
+
   const llmProbe = await resolveLlm();
   if (llmProbe.configured) {
     console.log(
@@ -169,8 +190,21 @@ export async function createDaemonContext(
     worker,
     resolveLlm,
     resolveUi,
+    resolveJira,
+    resolveJiraConfig: resolveJiraConfigFn,
     launchChromeWithCdp: (cdpUrl) => launchChromeWithCdp({ cdpUrl }),
   });
+
+  const jiraProbe = await resolveJiraConfigFn();
+  if (jiraProbe) {
+    console.log(
+      `[baa] jira ready: base=${jiraProbe.baseUrl} source=${jiraProbe.source}`,
+    );
+  } else {
+    console.log(
+      "[baa] jira not configured — 导入需在设置/环境变量中配置 JIRA_*",
+    );
+  }
 
   return {
     config,

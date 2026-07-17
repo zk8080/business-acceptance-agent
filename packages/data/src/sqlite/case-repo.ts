@@ -95,6 +95,43 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
       return row ? mapCase(row) : null;
     },
 
+    async getBySourceRef(sourceType, sourceRef, opts) {
+      const active = db
+        .prepare(
+          `SELECT * FROM cases
+           WHERE source_type = ? AND source_ref = ? AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(sourceType, sourceRef) as CaseRow | undefined;
+      if (active) return mapCase(active);
+      if (!opts?.includeDeleted) return null;
+      const deleted = db
+        .prepare(
+          `SELECT * FROM cases
+           WHERE source_type = ? AND source_ref = ? AND deleted_at IS NOT NULL
+           ORDER BY deleted_at DESC
+           LIMIT 1`,
+        )
+        .get(sourceType, sourceRef) as CaseRow | undefined;
+      return deleted ? mapCase(deleted) : null;
+    },
+
+    async restore(id) {
+      const current = await this.get(id);
+      if (!current) {
+        throw new Error(`Case not found: ${id}`);
+      }
+      if (!current.deletedAt) {
+        return current;
+      }
+      db.prepare(
+        `UPDATE cases SET deleted_at = NULL, updated_at = ? WHERE id = ?`,
+      ).run(nowIso(), id);
+      const restored = await this.get(id);
+      if (!restored) throw new Error(`Failed to restore case: ${id}`);
+      return restored;
+    },
+
     async create(input: CreateCaseInput) {
       const ts = nowIso();
       db.prepare(

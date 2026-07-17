@@ -106,7 +106,8 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | `full_suite_id` | suite ULID | 工作台「跑全量」 |
 | `generator_base_url` / `generator_model` / `generator_api_key` | OpenAI-compatible | 用例生成；GET 脱敏 |
 | `midscene_base_url` / `midscene_model` / `midscene_model_family` / `midscene_api_key` | 视觉模型 | 与生成分离；GET 脱敏 |
-| `jira_configured` | `true`/`false` | 生成增强预留 |
+| `jira_base_url` / `jira_username` / `jira_api_token` | Jira 连接 | Token GET 脱敏；`jira_configured` 为派生字段 |
+| `jira_field_*` / `jira_test_issue_type_name` | 字段映射可选覆盖 | 默认 taimei SynapseRT 字段 id |
 
 **公开 GET 派生字段（不落库或计算）：**  
 `generator_configured`、`midscene_configured`、`*_api_key_set`、`*_api_key_hint` — 由 resolve(settings + env) 计算，**永不回传明文 key**。
@@ -134,7 +135,8 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | updated_at | TEXT | NOT NULL | |
 | deleted_at | TEXT | NULL | 软删 |
 
-**索引：** `slug`；`status`；`source_ref`；`updated_at`。
+**索引：** `slug`；`status`；`source_ref`；`updated_at`。  
+**`003` 部分唯一索引：** `(source_type, source_ref) WHERE source_ref IS NOT NULL AND deleted_at IS NULL` — 活跃用例按 Jira key 唯一；软删行可多份，复活取最新 `deleted_at`。
 
 **说明：**
 

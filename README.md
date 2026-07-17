@@ -7,6 +7,7 @@ Local-first **业务验收 Agent** monorepo：人登录 + CDP 附着 + 用例执
 - [docs/SPEC.md](./docs/SPEC.md) — 产品与架构基线  
 - [docs/DATA.md](./docs/DATA.md) — SQLite 与数据模型  
 - [docs/LAYOUT.md](./docs/LAYOUT.md) — Monorepo 与模块边界  
+- [docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md](./docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md) — **下一步：工作台 UI + Midscene 接入改动方案（新 session 用）**  
 
 ## 结构
 
@@ -85,6 +86,40 @@ curl -s -X POST http://127.0.0.1:7777/api/cases/generate \
   -d '{"plainText":"步骤1：点击提交\n期望：成功","fallbackRules":true}'
 ```
 
+### Midscene 真执行（默认路径）
+
+默认 `ui_driver_mode=midscene`。未配置模型时**不会**默默 noop 通过，执行会失败并提示配置。
+
+**推荐：操作台「设置 → Midscene 执行模型」** 填写 Base URL / Model / Family / API Key（本机 SQLite，与生成模型分离）。
+
+或用环境变量兜底：
+
+```bash
+MIDSCENE_MODEL_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+MIDSCENE_MODEL_API_KEY=sk-...
+MIDSCENE_MODEL_NAME=qwen-vl-max
+MIDSCENE_MODEL_FAMILY=qwen2.5-vl
+# 也可用 BAA_MIDSCENE_* 别名
+```
+
+验证 1 条真实 case（含 `act` + `assert`）：
+
+1. 按上文启动带 CDP 的 Chrome，登录并打开业务页；设置好 `business_page`。  
+2. 配置 Midscene 模型；确认设置页 `midscene_configured` 为就绪，`ui_driver_mode=midscene`。  
+3. 在「用例资产」创建或导入一条含 act/assert 的 case。  
+4. 工作台点「跑冒烟集」/单 case 运行，或：
+
+```bash
+pnpm baa -- run case <caseId>
+```
+
+5. 观察 daemon 日志含 `ui driver=midscene`；失败 step 有 `error_message`；artifacts 下可能有：
+   - `data/artifacts/runs/<runId>/midscene/report/*.html`
+   - `data/artifacts/runs/<runId>/midscene/screenshots/`（失败截图）
+   - SQLite `runs.report_midscene_path`
+
+调试干跑（**不可用于验收**）才显式设 `ui_driver_mode=noop`。
+
 ### Case 与执行
 
 ```bash
@@ -93,7 +128,8 @@ curl -s -X POST http://127.0.0.1:7777/api/cases/generate \
 pnpm baa -- run case <caseId>
 
 # UI Driver：设置里 ui_driver_mode
-# - noop：流水线干跑（Midscene 接入前验证 Job/Run）
+# - midscene：真执行（默认验收路径）
+# - noop：流水线干跑（仅调试）
 # - stub：act/assert 明确失败（占位）
 ```
 

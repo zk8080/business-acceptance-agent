@@ -8,6 +8,8 @@ export function OverviewPage() {
   const [session, setSession] = useState<SessionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -33,6 +35,27 @@ export function OverviewPage() {
     }
   }
 
+  async function connect() {
+    setConnecting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.connectSession({ launchChrome: true });
+      setSession(res.session);
+      const h = await api.health();
+      setHealth(h);
+      const parts: string[] = [];
+      if (res.launch?.message) parts.push(res.launch.message);
+      if (res.session.ready) parts.push("会话 ready。");
+      else if (res.session.reason) parts.push(res.session.reason);
+      setMessage(parts.join(" "));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "连接失败");
+    } finally {
+      setConnecting(false);
+    }
+  }
+
   useEffect(() => {
     void refresh();
   }, []);
@@ -40,15 +63,26 @@ export function OverviewPage() {
   return (
     <div className="stack">
       <div>
-        <h1>总览</h1>
-        <p className="lead">确认 CDP 会话与业务页是否就绪，再去跑套件。</p>
+        <h1>会话诊断</h1>
+        <p className="lead">
+          确认 CDP 会话与业务页是否就绪。主入口请使用「工作台」跑冒烟/全量。
+        </p>
       </div>
 
-      <div>
-        <button className="primary" type="button" onClick={() => void refresh()}>
-          {loading ? "检测中…" : "检测会话"}
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <button
+          className="primary"
+          type="button"
+          disabled={connecting}
+          onClick={() => void connect()}
+        >
+          {connecting ? "连接中…" : "一键连接（可启动 Chrome）"}
+        </button>
+        <button type="button" onClick={() => void refresh()}>
+          {loading ? "检测中…" : "仅检测会话"}
         </button>
       </div>
+      {message ? <p className="muted">{message}</p> : null}
 
       {error ? <p className="error">{error}</p> : null}
 

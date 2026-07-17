@@ -69,6 +69,100 @@ export function createClient(options: BaaClientOptions) {
     getSession(): Promise<SessionStatus> {
       return request("/api/session");
     },
+    /**
+     * Connect session. By default tries to launch Chrome with CDP if down.
+     */
+    connectSession(body?: {
+      launchChrome?: boolean;
+    }): Promise<{
+      session: SessionStatus;
+      launch?: {
+        launched: boolean;
+        reachable: boolean;
+        message: string;
+        command?: string;
+        port?: number;
+        cdpUrl?: string;
+      } | null;
+    }> {
+      return request("/api/session/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body ?? { launchChrome: true }),
+      });
+    },
+    getWorkbench(): Promise<{
+      appDisplayName: string;
+      session: SessionStatus;
+      driverMode: string;
+      midsceneConfigured: boolean;
+      actions: {
+        smokeSuiteId: string | null;
+        fullSuiteId: string | null;
+        smokeSuiteName?: string | null;
+        fullSuiteName?: string | null;
+      };
+      cases: {
+        id: string;
+        name: string;
+        slug: string;
+        summary?: string | null;
+        priority?: string | null;
+        groupKey?: string | null;
+        lastStatus?: string | null;
+        history?: string[];
+      }[];
+      groups: {
+        key: string;
+        label: string;
+        cases: {
+          id: string;
+          name: string;
+          slug: string;
+          summary?: string | null;
+          priority?: string | null;
+          groupKey?: string | null;
+          lastStatus?: string | null;
+          history?: string[];
+        }[];
+      }[];
+      latestRun: null | {
+        id: string;
+        status: string;
+        startedAt: string;
+        finishedAt: string | null;
+        durationMs?: number | null;
+        targetLabel?: string;
+        targetType: string;
+        targetId: string;
+        driverMode?: string | null;
+        stats: {
+          total: number;
+          passed: number;
+          failed: number;
+          skipped: number;
+        };
+        cases: {
+          caseId: string | null;
+          name: string;
+          slug: string;
+          status: string;
+          durationMs?: number | null;
+          error?: string | null;
+          reason?: string | null;
+          reportUrl?: string | null;
+          evidenceUrl?: string | null;
+        }[];
+        reportMidscenePath?: string | null;
+        reportUrl?: string | null;
+      };
+      busy: boolean;
+      busyJobId: string | null;
+      runningCaseId: string | null;
+    }> {
+      return request("/api/workbench");
+    },
+
     listCases(): Promise<{ items: unknown[] }> {
       return request("/api/cases");
     },

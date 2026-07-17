@@ -36,17 +36,34 @@ export const UpdateSettingsSchema = z.object({
     })
     .optional(),
   on_case_fail_default: z.enum(["continue", "stop"]).optional(),
-  /** stub = real path pending Midscene (fails act/assert); noop = pipeline dry-run */
-  ui_driver_mode: z.enum(["stub", "noop"]).optional(),
+  /**
+   * midscene = real UI (default when configured);
+   * noop = debug dry-run only;
+   * stub = fail act/assert (scaffold).
+   */
+  ui_driver_mode: z.enum(["midscene", "stub", "noop"]).optional(),
   /** OpenAI-compatible generator — stored in local SQLite; empty api key clears stored key */
   generator_base_url: z.string().optional(),
   generator_api_key: z.string().optional(),
   generator_model: z.string().optional(),
   /** if true, remove stored api key (fall back to env) */
   clear_generator_api_key: z.boolean().optional(),
+  /** Midscene vision model — separate from generator */
+  midscene_base_url: z.string().optional(),
+  midscene_api_key: z.string().optional(),
+  midscene_model: z.string().optional(),
+  midscene_model_family: z.string().optional(),
+  clear_midscene_api_key: z.boolean().optional(),
+  /** Workbench display / suite bindings */
+  app_display_name: z.string().optional(),
+  smoke_suite_id: z.string().optional(),
+  full_suite_id: z.string().optional(),
 });
 
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;
+
+export const CasePrioritySchema = z.enum(["p0", "p1", "p2"]);
+export type CasePriority = z.infer<typeof CasePrioritySchema>;
 
 export const UpsertCaseSchema = z.object({
   yamlBody: z.string().min(1),
@@ -54,6 +71,9 @@ export const UpsertCaseSchema = z.object({
   sourceType: z.enum(["manual", "paste", "jira_test_case"]).optional(),
   sourceRef: z.string().nullable().optional(),
   sourceUrl: z.string().nullable().optional(),
+  priority: CasePrioritySchema.optional(),
+  summary: z.string().nullable().optional(),
+  groupKey: z.string().nullable().optional(),
 });
 
 export type UpsertCase = z.infer<typeof UpsertCaseSchema>;

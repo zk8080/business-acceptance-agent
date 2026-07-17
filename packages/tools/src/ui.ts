@@ -13,15 +13,29 @@ export interface UiTools {
   query(params: QueryParams): Promise<string | null>;
   wait(params: WaitParams): Promise<void>;
   screenshot(label?: string): Promise<string | null>;
+  /** Flush driver resources / reports after a suite. */
+  finalize(): Promise<string | null>;
+  getReportPath(): string | null;
+  /** Resolved driver mode label for logs / workbench. */
+  readonly driverMode: string;
 }
 
-export function createUiTools(driver: UiDriver): UiTools {
+export function createUiTools(
+  driver: UiDriver,
+  meta: { driverMode: string } = { driverMode: "unknown" },
+): UiTools {
   return {
+    driverMode: meta.driverMode,
     act: (instruction) => driver.act(instruction),
     input: (params) => driver.input(params),
     assert: (params) => driver.assert(params),
     query: (params) => driver.query(params),
     wait: (params) => driver.wait(params),
     screenshot: (label) => driver.screenshot(label),
+    finalize: async () => {
+      if (driver.finalize) return driver.finalize();
+      return driver.getReportPath?.() ?? null;
+    },
+    getReportPath: () => driver.getReportPath?.() ?? null,
   };
 }

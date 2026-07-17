@@ -1,3 +1,5 @@
+export type CasePriority = "p0" | "p1" | "p2";
+
 export interface CaseRecord {
   id: string;
   slug: string;
@@ -9,6 +11,12 @@ export interface CaseRecord {
   sourceUrl: string | null;
   schemaVersion: number;
   checksum: string | null;
+  /** p0 | p1 | p2 */
+  priority: CasePriority;
+  /** Card subtitle (one-line intent) */
+  summary: string | null;
+  /** Workbench group: smoke | layout | theme | business | other | … */
+  groupKey: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -23,6 +31,9 @@ export interface CreateCaseInput {
   sourceType?: CaseRecord["sourceType"];
   sourceRef?: string | null;
   sourceUrl?: string | null;
+  priority?: CasePriority;
+  summary?: string | null;
+  groupKey?: string | null;
 }
 
 export interface UpdateCaseInput {
@@ -33,6 +44,9 @@ export interface UpdateCaseInput {
   sourceRef?: string | null;
   sourceUrl?: string | null;
   checksum?: string | null;
+  priority?: CasePriority;
+  summary?: string | null;
+  groupKey?: string | null;
 }
 
 export interface ListCasesQuery {

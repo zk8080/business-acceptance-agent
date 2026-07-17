@@ -6,6 +6,7 @@ import {
 import type {
   PageInfo,
   SelectPageCriteria,
+  SelectPageOptions,
   SessionProvider,
   SessionStatusResult,
 } from "@baa/ports";
@@ -59,7 +60,10 @@ export class CdpAttachProvider implements SessionProvider {
     return this.collectPages();
   }
 
-  async selectPage(criteria: SelectPageCriteria): Promise<PageInfo> {
+  async selectPage(
+    criteria: SelectPageCriteria,
+    options: SelectPageOptions = {},
+  ): Promise<PageInfo> {
     this.requireBrowser();
     this.lastCriteria = criteria;
 
@@ -89,10 +93,14 @@ export class CdpAttachProvider implements SessionProvider {
     }
 
     this.activePage = pair.page;
-    try {
-      await this.activePage.bringToFront();
-    } catch {
-      /* some targets may not support bringToFront */
+    // Default: do NOT bringToFront — workbench polls session every few seconds
+    // and must not steal OS focus. Only execute/connect pass bringToFront: true.
+    if (options.bringToFront) {
+      try {
+        await this.activePage.bringToFront();
+      } catch {
+        /* some targets may not support bringToFront */
+      }
     }
 
     return chosen;

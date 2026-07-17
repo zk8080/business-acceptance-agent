@@ -1,4 +1,5 @@
 import type {
+  CasePriority,
   CaseRecord,
   CaseRepo,
   CreateCaseInput,
@@ -19,9 +20,17 @@ interface CaseRow {
   source_url: string | null;
   schema_version: number;
   checksum: string | null;
+  priority: string | null;
+  summary: string | null;
+  group_key: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+function normalizePriority(v: string | null | undefined): CasePriority {
+  if (v === "p0" || v === "p1" || v === "p2") return v;
+  return "p1";
 }
 
 function mapCase(row: CaseRow): CaseRecord {
@@ -36,6 +45,9 @@ function mapCase(row: CaseRow): CaseRecord {
     sourceUrl: row.source_url,
     schemaVersion: row.schema_version,
     checksum: row.checksum,
+    priority: normalizePriority(row.priority),
+    summary: row.summary ?? null,
+    groupKey: row.group_key ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
@@ -88,8 +100,9 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
       db.prepare(
         `INSERT INTO cases (
           id, slug, name, yaml_body, status, source_type, source_ref, source_url,
-          schema_version, checksum, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, NULL)`,
+          schema_version, checksum, priority, summary, group_key,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, NULL)`,
       ).run(
         input.id,
         input.slug,
@@ -99,6 +112,9 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
         input.sourceType ?? "manual",
         input.sourceRef ?? null,
         input.sourceUrl ?? null,
+        input.priority ?? "p1",
+        input.summary ?? null,
+        input.groupKey ?? null,
         ts,
         ts,
       );
@@ -123,11 +139,17 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
           input.sourceUrl !== undefined ? input.sourceUrl : current.sourceUrl,
         checksum:
           input.checksum !== undefined ? input.checksum : current.checksum,
+        priority: input.priority ?? current.priority,
+        summary:
+          input.summary !== undefined ? input.summary : current.summary,
+        groupKey:
+          input.groupKey !== undefined ? input.groupKey : current.groupKey,
       };
       db.prepare(
         `UPDATE cases SET
           name = ?, yaml_body = ?, status = ?, source_type = ?,
-          source_ref = ?, source_url = ?, checksum = ?, updated_at = ?
+          source_ref = ?, source_url = ?, checksum = ?,
+          priority = ?, summary = ?, group_key = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
         next.name,
@@ -137,6 +159,9 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
         next.sourceRef,
         next.sourceUrl,
         next.checksum,
+        next.priority,
+        next.summary,
+        next.groupKey,
         nowIso(),
         id,
       );

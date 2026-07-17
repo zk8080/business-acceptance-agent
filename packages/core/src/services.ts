@@ -22,6 +22,27 @@ import { generateCaseFromPlain, sessionReady, type LlmComplete } from "@baa/skil
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import type { JobWorker } from "./job-worker.js";
+import { buildWorkbench, type WorkbenchResponse } from "./workbench.js";
+
+export interface ResolveUiOptions {
+  runId?: string;
+}
+
+export interface LaunchChromeResult {
+  launched: boolean;
+  reachable: boolean;
+  message: string;
+  command?: string;
+  port?: number;
+  /** Effective CDP URL after launch (may remapped if 9222 poisoned) */
+  cdpUrl?: string;
+}
+
+export interface ConnectSessionResult {
+  session: SessionStatus;
+  /** Present when launchChrome was requested */
+  launch?: LaunchChromeResult | null;
+}
 
 export interface AppContext {
   settings: SettingsRepo;
@@ -35,6 +56,13 @@ export interface AppContext {
   worker: JobWorker;
   /** Resolve LLM from latest settings + env on each call */
   resolveLlm: () => Promise<LlmComplete>;
+  /** Optional: resolve UI driver (for diagnostics / future use) */
+  resolveUi?: (opts?: ResolveUiOptions) => Promise<UiTools>;
+  /**
+   * Optional: spawn Chrome with remote debugging when CDP is down.
+   * Wired at daemon composition root (drivers).
+   */
+  launchChromeWithCdp?: (cdpUrl: string) => Promise<LaunchChromeResult>;
 }
 
 export interface CaseDetail {
@@ -46,6 +74,9 @@ export interface CaseDetail {
   sourceType: string;
   sourceRef: string | null;
   sourceUrl: string | null;
+  priority: string;
+  summary: string | null;
+  groupKey: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,29 +85,54 @@ export interface RunDetail {
   id: string;
   jobId: string;
   status: string;
+  /** 中文状态：通过 / 失败 / 运行中… */
+  statusLabel: string;
   targetType: string;
   targetId: string;
+  /** 冒烟集 / 全量 / 单用例名 */
+  targetLabel: string;
   onCaseFail: string;
   summaryJson: string | null;
   artifactsPath: string | null;
   reportSummaryPath: string | null;
+  reportMidscenePath: string | null;
+  /** 打开 Midscene / 汇总报告（浏览器） */
+  reportUrl: string | null;
+  hasMidsceneReport: boolean;
   sessionMetaJson: string | null;
+  sessionSummary: string | null;
   startedAt: string;
   finishedAt: string | null;
+  durationMs: number | null;
+  stats: {
+    total: number;
+    passed: number;
+    failed: number;
+    skipped: number;
+  };
+  driverMode: string | null;
   cases: {
     id: string;
     caseSlug: string;
     caseName: string;
     status: string;
+    statusLabel: string;
     errorMessage: string | null;
+    reason: string | null;
     position: number;
+    durationMs: number | null;
+    evidenceUrl: string | null;
     steps: {
       id: string;
       position: number;
       stepType: string;
+      stepTypeLabel: string;
       status: string;
+      statusLabel: string;
+      summary: string;
       errorMessage: string | null;
       durationMs: number | null;
+      evidenceUrl: string | null;
       stepPayloadJson: string;
     }[];
   }[];
@@ -84,12 +140,21 @@ export interface RunDetail {
 
 export interface AppServices {
   getSessionStatus(): Promise<SessionStatus>;
+  /**
+   * Explicit connect: optional Chrome launch + attach + select business page.
+   */
+  connectSession(opts?: {
+    launchChrome?: boolean;
+  }): Promise<ConnectSessionResult>;
   listCases(): Promise<
     {
       id: string;
       slug: string;
       name: string;
       status: string;
+      priority: string;
+      summary: string | null;
+      groupKey: string | null;
       updatedAt: string;
     }[]
   >;
@@ -111,10 +176,21 @@ export interface AppServices {
     {
       id: string;
       status: string;
+      statusLabel: string;
       targetType: string;
       targetId: string;
+      targetLabel: string;
       startedAt: string;
       finishedAt: string | null;
+      durationMs: number | null;
+      hasMidsceneReport: boolean;
+      reportUrl: string | null;
+      stats: {
+        total: number;
+        passed: number;
+        failed: number;
+        skipped: number;
+      } | null;
     }[]
   >;
   getRun(id: string): Promise<RunDetail>;
@@ -143,6 +219,7 @@ export interface AppServices {
     model: string | null;
     case?: CaseDetail;
   }>;
+  getWorkbench(): Promise<WorkbenchResponse>;
 }
 
 function checksum(text: string): string {
@@ -159,6 +236,9 @@ function toCaseDetail(c: CaseRecord): CaseDetail {
     sourceType: c.sourceType,
     sourceRef: c.sourceRef,
     sourceUrl: c.sourceUrl,
+    priority: c.priority,
+    summary: c.summary,
+    groupKey: c.groupKey,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   };
@@ -181,29 +261,72 @@ async function readBusinessPage(settings: SettingsRepo): Promise<{
 }
 
 export function createAppServices(ctx: AppContext): AppServices {
+  async function readSession(opts?: {
+    bringToFront?: boolean;
+  }): Promise<SessionStatus> {
+    const cdpUrl =
+      (await ctx.settings.get("cdp_url")) ?? "http://127.0.0.1:9222";
+    const { urlIncludes, titleIncludes } = await readBusinessPage(
+      ctx.settings,
+    );
+
+    const result = await sessionReady(ctx.browser, {
+      cdpUrl,
+      urlIncludes,
+      titleIncludes,
+      // Polling / workbench refresh must not steal OS focus
+      bringToFront: Boolean(opts?.bringToFront),
+    });
+
+    return {
+      ready: result.ok,
+      connected: result.status.connected,
+      cdpUrl: result.status.cdpUrl ?? cdpUrl,
+      url: result.status.url,
+      title: result.status.title,
+      reason: result.status.reason,
+      pages: result.status.pages,
+    };
+  }
+
   return {
-    async getSessionStatus() {
-      const cdpUrl =
+    // Status probes never bring window to front
+    getSessionStatus: () => readSession({ bringToFront: false }),
+
+    async connectSession(opts = {}) {
+      let cdpUrl =
         (await ctx.settings.get("cdp_url")) ?? "http://127.0.0.1:9222";
-      const { urlIncludes, titleIncludes } = await readBusinessPage(
-        ctx.settings,
-      );
+      let launch: LaunchChromeResult | null = null;
 
-      const result = await sessionReady(ctx.browser, {
-        cdpUrl,
-        urlIncludes,
-        titleIncludes,
-      });
+      if (opts.launchChrome) {
+        if (!ctx.launchChromeWithCdp) {
+          launch = {
+            launched: false,
+            reachable: false,
+            message:
+              "当前 daemon 未接入 Chrome 启动能力。请手动用 --remote-debugging-port 启动 Chrome。",
+          };
+        } else {
+          launch = await ctx.launchChromeWithCdp(cdpUrl);
+          // If launch remapped to a free port, persist so subsequent runs use it
+          if (
+            launch.reachable &&
+            launch.cdpUrl &&
+            launch.cdpUrl.replace(/\/$/, "") !== cdpUrl.replace(/\/$/, "")
+          ) {
+            await ctx.settings.set("cdp_url", launch.cdpUrl);
+            cdpUrl = launch.cdpUrl;
+            launch = {
+              ...launch,
+              message: `${launch.message} 已自动更新设置中的 CDP URL 为 ${launch.cdpUrl}。`,
+            };
+          }
+        }
+      }
 
-      return {
-        ready: result.ok,
-        connected: result.status.connected,
-        cdpUrl: result.status.cdpUrl ?? cdpUrl,
-        url: result.status.url,
-        title: result.status.title,
-        reason: result.status.reason,
-        pages: result.status.pages,
-      };
+      // Explicit connect may focus once so user sees the target tab
+      const session = await readSession({ bringToFront: true });
+      return { session, launch };
     },
 
     async listCases() {
@@ -213,6 +336,9 @@ export function createAppServices(ctx: AppContext): AppServices {
         slug: c.slug,
         name: c.name,
         status: c.status,
+        priority: c.priority,
+        summary: c.summary,
+        groupKey: c.groupKey,
         updatedAt: c.updatedAt,
       }));
     },
@@ -247,6 +373,9 @@ export function createAppServices(ctx: AppContext): AppServices {
         sourceType: input.sourceType ?? "manual",
         sourceRef: input.sourceRef ?? parsed.data.source?.key ?? null,
         sourceUrl: input.sourceUrl ?? parsed.data.source?.url ?? null,
+        priority: input.priority ?? "p1",
+        summary: input.summary ?? null,
+        groupKey: input.groupKey ?? null,
       });
       await ctx.cases.update(created.id, {
         checksum: checksum(input.yamlBody),
@@ -299,6 +428,11 @@ export function createAppServices(ctx: AppContext): AppServices {
             ? input.sourceUrl
             : (parsed.data.source?.url ?? current.sourceUrl),
         checksum: checksum(input.yamlBody),
+        priority: input.priority ?? current.priority,
+        summary:
+          input.summary !== undefined ? input.summary : current.summary,
+        groupKey:
+          input.groupKey !== undefined ? input.groupKey : current.groupKey,
       });
       return toCaseDetail(updated);
     },
@@ -325,14 +459,38 @@ export function createAppServices(ctx: AppContext): AppServices {
 
     async listRuns(limit = 20) {
       const rows = await ctx.runs.list({ limit });
-      return rows.map((r) => ({
-        id: r.id,
-        status: r.status,
-        targetType: r.targetType,
-        targetId: r.targetId,
-        startedAt: r.startedAt,
-        finishedAt: r.finishedAt,
-      }));
+      return rows.map((r) => {
+        const summary = parseRunSummary(r.summaryJson);
+        const hasMidscene = Boolean(r.reportMidscenePath);
+        return {
+          id: r.id,
+          status: r.status,
+          statusLabel: statusLabelZh(r.status),
+          targetType: r.targetType,
+          targetId: r.targetId,
+          targetLabel: targetLabelFromRun(
+            r.targetType,
+            r.targetId,
+            r.targetSnapshotJson,
+          ),
+          startedAt: r.startedAt,
+          finishedAt: r.finishedAt,
+          durationMs: durationBetween(r.startedAt, r.finishedAt),
+          hasMidsceneReport: hasMidscene,
+          reportUrl:
+            hasMidscene || r.reportSummaryPath
+              ? `/api/runs/${r.id}/report`
+              : null,
+          stats: summary
+            ? {
+                total: summary.totalCases ?? 0,
+                passed: summary.passedCases ?? 0,
+                failed: summary.failedCases ?? 0,
+                skipped: summary.skippedCases ?? 0,
+              }
+            : null,
+        };
+      });
     },
 
     async getRun(id) {
@@ -340,41 +498,127 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!run) {
         throw new DomainError(ErrorCode.NOT_FOUND, `Run not found: ${id}`, 404);
       }
+      const summary = parseRunSummary(run.summaryJson);
       const cases = await ctx.runs.listRunCases(id);
       const withSteps = [];
       for (const c of cases) {
         const steps = await ctx.runs.listRunSteps(c.id);
+        const failedStep = steps.find((s) => s.status === "failed");
+        let failedPayload: Record<string, unknown> | undefined;
+        if (failedStep?.stepPayloadJson) {
+          try {
+            failedPayload = JSON.parse(failedStep.stepPayloadJson) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            failedPayload = undefined;
+          }
+        }
+        const fromSummary = summary?.cases?.find(
+          (sc) =>
+            sc.caseSlug === c.caseSlug ||
+            (sc.caseId && sc.caseId === c.caseId),
+        );
+        const evidencePath =
+          fromSummary?.evidencePath ?? failedStep?.evidencePath ?? null;
         withSteps.push({
           id: c.id,
           caseSlug: c.caseSlug,
           caseName: c.caseName,
           status: c.status,
-          errorMessage: c.errorMessage,
+          statusLabel: statusLabelZh(c.status),
+          errorMessage: c.errorMessage ?? fromSummary?.error ?? null,
+          reason:
+            fromSummary?.reason ??
+            (c.status === "failed"
+              ? humanReason(
+                  c.caseName,
+                  c.errorMessage,
+                  failedStep
+                    ? {
+                        position: failedStep.position,
+                        stepType: failedStep.stepType,
+                        payload: failedPayload,
+                      }
+                    : null,
+                )
+              : null),
           position: c.position,
-          steps: steps.map((s) => ({
-            id: s.id,
-            position: s.position,
-            stepType: s.stepType,
-            status: s.status,
-            errorMessage: s.errorMessage,
-            durationMs: s.durationMs,
-            stepPayloadJson: s.stepPayloadJson,
-          })),
+          durationMs: durationBetween(c.startedAt, c.finishedAt),
+          evidenceUrl: evidencePath
+            ? evidenceUrlFor(run.id, evidencePath)
+            : fromSummary?.evidenceUrl ?? null,
+          steps: steps.map((s) => {
+            let payload: Record<string, unknown> = {};
+            try {
+              payload = JSON.parse(s.stepPayloadJson) as Record<
+                string,
+                unknown
+              >;
+            } catch {
+              payload = {};
+            }
+            return {
+              id: s.id,
+              position: s.position,
+              stepType: s.stepType,
+              stepTypeLabel: stepTypeLabelZh(s.stepType),
+              status: s.status,
+              statusLabel: statusLabelZh(s.status),
+              summary: stepSummaryText(s.stepType, payload),
+              errorMessage: s.errorMessage,
+              durationMs: s.durationMs,
+              evidenceUrl: s.evidencePath
+                ? evidenceUrlFor(run.id, s.evidencePath)
+                : null,
+              stepPayloadJson: s.stepPayloadJson,
+            };
+          }),
         });
       }
+
+      const hasMidscene = Boolean(run.reportMidscenePath);
       return {
         id: run.id,
         jobId: run.jobId,
         status: run.status,
+        statusLabel: statusLabelZh(run.status),
         targetType: run.targetType,
         targetId: run.targetId,
+        targetLabel: targetLabelFromRun(
+          run.targetType,
+          run.targetId,
+          run.targetSnapshotJson,
+        ),
         onCaseFail: run.onCaseFail,
         summaryJson: run.summaryJson,
         artifactsPath: run.artifactsPath,
         reportSummaryPath: run.reportSummaryPath,
+        reportMidscenePath: run.reportMidscenePath,
+        reportUrl:
+          hasMidscene || run.reportSummaryPath
+            ? `/api/runs/${run.id}/report`
+            : null,
+        hasMidsceneReport: hasMidscene,
         sessionMetaJson: run.sessionMetaJson,
+        sessionSummary: sessionSummaryText(run.sessionMetaJson),
         startedAt: run.startedAt,
         finishedAt: run.finishedAt,
+        durationMs: durationBetween(run.startedAt, run.finishedAt),
+        stats: {
+          total: summary?.totalCases ?? cases.length,
+          passed:
+            summary?.passedCases ??
+            cases.filter((c) => c.status === "passed").length,
+          failed:
+            summary?.failedCases ??
+            cases.filter((c) => c.status === "failed").length,
+          skipped:
+            summary?.skippedCases ??
+            cases.filter((c) => c.status === "skipped").length,
+        },
+        driverMode: summary?.driverMode ?? null,
         cases: withSteps,
       };
     },
@@ -468,12 +712,40 @@ export function createAppServices(ctx: AppContext): AppServices {
             ? "****"
             : null;
 
+      const midKey = all.midscene_api_key ?? "";
+      const midKeyHint =
+        midKey.length > 4
+          ? `****${midKey.slice(-4)}`
+          : midKey
+            ? "****"
+            : null;
+      // midscene_configured: actual resolve (settings + env), not a stale flag
+      const midConfigured = Boolean(
+        (midKey || process.env.MIDSCENE_MODEL_API_KEY || process.env.BAA_MIDSCENE_API_KEY) &&
+          (all.midscene_model ||
+            process.env.MIDSCENE_MODEL_NAME ||
+            process.env.BAA_MIDSCENE_MODEL),
+      );
+
       return {
         cdp_url: all.cdp_url ?? null,
         business_page,
         on_case_fail_default: all.on_case_fail_default ?? "continue",
-        ui_driver_mode: all.ui_driver_mode ?? "stub",
-        midscene_configured: all.midscene_configured === "true",
+        ui_driver_mode: all.ui_driver_mode ?? "midscene",
+        midscene_configured: midConfigured,
+        midscene_model: all.midscene_model || process.env.MIDSCENE_MODEL_NAME || process.env.BAA_MIDSCENE_MODEL || null,
+        midscene_base_url:
+          all.midscene_base_url ||
+          process.env.MIDSCENE_MODEL_BASE_URL ||
+          process.env.BAA_MIDSCENE_BASE_URL ||
+          null,
+        midscene_model_family:
+          all.midscene_model_family ||
+          process.env.MIDSCENE_MODEL_FAMILY ||
+          process.env.BAA_MIDSCENE_MODEL_FAMILY ||
+          null,
+        midscene_api_key_set: Boolean(midKey) || Boolean(process.env.MIDSCENE_MODEL_API_KEY || process.env.BAA_MIDSCENE_API_KEY),
+        midscene_api_key_hint: midKeyHint,
         jira_configured: all.jira_configured === "true",
         generator_configured: llm.configured,
         generator_model:
@@ -483,6 +755,9 @@ export function createAppServices(ctx: AppContext): AppServices {
         generator_api_key_set: Boolean(storedKey) || llm.configured,
         generator_api_key_hint: keyHint,
         generator_source: llm.source ?? null,
+        app_display_name: all.app_display_name || "业务验收",
+        smoke_suite_id: all.smoke_suite_id ?? null,
+        full_suite_id: all.full_suite_id ?? null,
       };
     },
 
@@ -527,16 +802,24 @@ export function createAppServices(ctx: AppContext): AppServices {
     },
 
     async updateSettings(input) {
-      if (
-        input.cdp_url === undefined &&
-        input.business_page === undefined &&
-        input.on_case_fail_default === undefined &&
-        input.ui_driver_mode === undefined &&
-        input.generator_base_url === undefined &&
-        input.generator_api_key === undefined &&
-        input.generator_model === undefined &&
-        input.clear_generator_api_key === undefined
-      ) {
+      const hasAny =
+        input.cdp_url !== undefined ||
+        input.business_page !== undefined ||
+        input.on_case_fail_default !== undefined ||
+        input.ui_driver_mode !== undefined ||
+        input.generator_base_url !== undefined ||
+        input.generator_api_key !== undefined ||
+        input.generator_model !== undefined ||
+        input.clear_generator_api_key !== undefined ||
+        input.midscene_base_url !== undefined ||
+        input.midscene_api_key !== undefined ||
+        input.midscene_model !== undefined ||
+        input.midscene_model_family !== undefined ||
+        input.clear_midscene_api_key !== undefined ||
+        input.app_display_name !== undefined ||
+        input.smoke_suite_id !== undefined ||
+        input.full_suite_id !== undefined;
+      if (!hasAny) {
         throw new DomainError(
           ErrorCode.VALIDATION_FAILED,
           "No settings fields to update",
@@ -588,7 +871,230 @@ export function createAppServices(ctx: AppContext): AppServices {
           input.generator_api_key.trim(),
         );
       }
+      if (input.midscene_base_url !== undefined) {
+        await ctx.settings.set(
+          "midscene_base_url",
+          input.midscene_base_url.trim(),
+        );
+      }
+      if (input.midscene_model !== undefined) {
+        await ctx.settings.set(
+          "midscene_model",
+          input.midscene_model.trim(),
+        );
+      }
+      if (input.midscene_model_family !== undefined) {
+        await ctx.settings.set(
+          "midscene_model_family",
+          input.midscene_model_family.trim(),
+        );
+      }
+      if (input.clear_midscene_api_key) {
+        await ctx.settings.set("midscene_api_key", "");
+      } else if (
+        input.midscene_api_key !== undefined &&
+        input.midscene_api_key.trim() !== ""
+      ) {
+        await ctx.settings.set(
+          "midscene_api_key",
+          input.midscene_api_key.trim(),
+        );
+      }
+      if (input.app_display_name !== undefined) {
+        await ctx.settings.set(
+          "app_display_name",
+          input.app_display_name.trim() || "业务验收",
+        );
+      }
+      if (input.smoke_suite_id !== undefined) {
+        await ctx.settings.set("smoke_suite_id", input.smoke_suite_id.trim());
+      }
+      if (input.full_suite_id !== undefined) {
+        await ctx.settings.set("full_suite_id", input.full_suite_id.trim());
+      }
       return this.getSettingsPublic();
     },
+
+    async getWorkbench() {
+      return buildWorkbench({
+        settings: ctx.settings,
+        cases: ctx.cases,
+        suites: ctx.suites,
+        jobs: ctx.jobs,
+        runs: ctx.runs,
+        getSessionStatus: () => this.getSessionStatus(),
+      });
+    },
   };
+}
+
+function statusLabelZh(status: string): string {
+  switch (status) {
+    case "passed":
+      return "通过";
+    case "failed":
+      return "失败";
+    case "running":
+      return "运行中";
+    case "pending":
+      return "等待中";
+    case "skipped":
+      return "跳过";
+    case "aborted":
+      return "已中止";
+    case "error":
+      return "异常";
+    default:
+      return status;
+  }
+}
+
+function stepTypeLabelZh(stepType: string): string {
+  switch (stepType) {
+    case "act":
+      return "操作";
+    case "input":
+      return "输入";
+    case "assert":
+      return "断言";
+    case "query":
+      return "查询";
+    case "wait":
+      return "等待";
+    default:
+      return stepType;
+  }
+}
+
+function durationBetween(
+  startedAt: string | null | undefined,
+  finishedAt: string | null | undefined,
+): number | null {
+  if (!startedAt || !finishedAt) return null;
+  const a = Date.parse(startedAt);
+  const b = Date.parse(finishedAt);
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return b - a;
+}
+
+function targetLabelFromRun(
+  targetType: string,
+  targetId: string,
+  snapshotJson: string | null,
+): string {
+  if (targetType === "suite") {
+    try {
+      const snap = snapshotJson
+        ? (JSON.parse(snapshotJson) as { name?: string; slug?: string })
+        : null;
+      if (snap?.name) return snap.name;
+      if (snap?.slug === "smoke") return "冒烟集";
+      if (snap?.slug === "full") return "全量集";
+      if (snap?.slug) return `套件 ${snap.slug}`;
+    } catch {
+      /* ignore */
+    }
+    return `套件 ${targetId.slice(0, 8)}…`;
+  }
+  try {
+    const snap = snapshotJson
+      ? (JSON.parse(snapshotJson) as { name?: string; slug?: string })
+      : null;
+    if (snap?.name) return `单用例 · ${snap.name}`;
+    if (snap?.slug) return `单用例 · ${snap.slug}`;
+  } catch {
+    /* ignore */
+  }
+  return `单用例 · ${targetId.slice(0, 8)}…`;
+}
+
+interface ParsedRunSummary {
+  totalCases?: number;
+  passedCases?: number;
+  failedCases?: number;
+  skippedCases?: number;
+  driverMode?: string;
+  cases?: {
+    caseId?: string | null;
+    caseSlug?: string;
+    caseName?: string;
+    status?: string;
+    error?: string | null;
+    reason?: string | null;
+    evidencePath?: string | null;
+    evidenceUrl?: string | null;
+  }[];
+}
+
+function parseRunSummary(summaryJson: string | null): ParsedRunSummary | null {
+  if (!summaryJson) return null;
+  try {
+    return JSON.parse(summaryJson) as ParsedRunSummary;
+  } catch {
+    return null;
+  }
+}
+
+function stepSummaryText(
+  stepType: string,
+  payload: Record<string, unknown>,
+): string {
+  if (typeof payload.act === "string") return payload.act;
+  if (typeof payload.assert === "string") return payload.assert;
+  if (typeof payload.instruction === "string") return payload.instruction;
+  if (typeof payload.target === "string") {
+    const text = typeof payload.text === "string" ? payload.text : "";
+    return text ? `${payload.target} ← ${text}` : String(payload.target);
+  }
+  if (typeof payload.prompt === "string") return payload.prompt;
+  if (typeof payload.for === "string") return `等待：${payload.for}`;
+  if (typeof payload.ms === "number") return `等待 ${payload.ms}ms`;
+  if (typeof payload.name === "string") return payload.name;
+  return stepTypeLabelZh(stepType);
+}
+
+function humanReason(
+  caseName: string,
+  errorMessage: string | null | undefined,
+  failedStep?: {
+    position: number;
+    stepType: string;
+    payload?: Record<string, unknown>;
+  } | null,
+): string | null {
+  if (!errorMessage && !failedStep) return null;
+  if (failedStep) {
+    const summary = failedStep.payload
+      ? stepSummaryText(failedStep.stepType, failedStep.payload)
+      : errorMessage || "未知错误";
+    return `步骤 ${failedStep.position + 1}（${stepTypeLabelZh(failedStep.stepType)}）失败：${String(summary).slice(0, 200)}`;
+  }
+  return `${caseName} 失败：${(errorMessage ?? "未知错误").slice(0, 200)}`;
+}
+
+function evidenceUrlFor(runId: string, evidencePath: string): string {
+  const normalized = evidencePath.replace(/\\/g, "/");
+  const prefix = `runs/${runId}/`;
+  const rel = normalized.startsWith(prefix)
+    ? normalized.slice(prefix.length)
+    : normalized.replace(/^\/+/, "");
+  return `/api/runs/${runId}/files/${rel}`;
+}
+
+function sessionSummaryText(sessionMetaJson: string | null): string | null {
+  if (!sessionMetaJson) return null;
+  try {
+    const m = JSON.parse(sessionMetaJson) as {
+      url?: string;
+      title?: string;
+      cdpUrl?: string;
+    };
+    const parts: string[] = [];
+    if (m.title) parts.push(m.title);
+    if (m.url) parts.push(m.url);
+    if (m.cdpUrl) parts.push(`CDP ${m.cdpUrl}`);
+    return parts.length ? parts.join(" · ") : null;
+  } catch {
+    return null;
+  }
 }

@@ -12,6 +12,10 @@ import { parseCaseYaml } from "@baa/schema";
 import { sessionReady, verifySuite } from "@baa/skills";
 import type { BrowserTools, UiTools } from "@baa/tools";
 
+export interface ResolveUiOptions {
+  runId?: string;
+}
+
 export interface ExecutePipelineDeps {
   settings: SettingsRepo;
   cases: CaseRepo;
@@ -20,7 +24,7 @@ export interface ExecutePipelineDeps {
   runs: RunRepo;
   browser: BrowserTools;
   /** Resolve UI tools per job (supports runtime ui_driver_mode). */
-  resolveUi: () => Promise<UiTools>;
+  resolveUi: (opts?: ResolveUiOptions) => Promise<UiTools>;
   artifactsDir: string;
 }
 
@@ -177,10 +181,12 @@ export async function runExecuteJob(
     (await deps.settings.get("cdp_url")) ?? "http://127.0.0.1:9222";
   const business = await loadBusinessPage(deps.settings);
 
+  // Focus once when a real run starts (not on workbench polling)
   const session = await sessionReady(deps.browser, {
     cdpUrl,
     urlIncludes: business.urlIncludes,
     titleIncludes: business.titleIncludes,
+    bringToFront: true,
   });
 
   if (!session.ok) {
@@ -258,69 +264,213 @@ export async function runExecuteJob(
   // Track step row ids per caseIndex+position
   const stepRowIds = new Map<string, string>();
 
-  const ui = await deps.resolveUi();
+  let ui: UiTools;
+  try {
+    ui = await deps.resolveUi({ runId: run.id });
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    await deps.runs.update(run.id, {
+      status: "failed",
+      summaryJson: JSON.stringify({
+        passed: false,
+        error: errorMessage,
+        driverError: true,
+      }),
+      finishedAt: nowIso(),
+    });
+    await deps.jobs.transition(jobId, "running", "failed", {
+      errorCode: "UI_DRIVER_NOT_CONFIGURED",
+      errorMessage,
+      finishedAt: nowIso(),
+    });
+    return;
+  }
 
-  const suiteResult = await verifySuite({
-    ui,
-    cases: resolved.cases,
-    onCaseFail: resolved.onCaseFail,
-    onCase: async (event) => {
-      const runCaseId = runCaseIds[event.caseIndex];
-      if (!runCaseId) return;
-      if (event.status === "running") {
-        await deps.runs.updateRunCase(runCaseId, {
-          status: "running",
-          startedAt: nowIso(),
-        });
-      } else if (event.status === "passed") {
-        await deps.runs.updateRunCase(runCaseId, {
-          status: "passed",
-          finishedAt: nowIso(),
-        });
-      } else if (event.status === "failed") {
-        await deps.runs.updateRunCase(runCaseId, {
-          status: "failed",
+  console.log(`[baa] execute run=${run.id} driver=${ui.driverMode}`);
+
+  let suiteResult;
+  try {
+    suiteResult = await verifySuite({
+      ui,
+      cases: resolved.cases,
+      onCaseFail: resolved.onCaseFail,
+      onCase: async (event) => {
+        const runCaseId = runCaseIds[event.caseIndex];
+        if (!runCaseId) return;
+        if (event.status === "running") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "running",
+            startedAt: nowIso(),
+          });
+        } else if (event.status === "passed") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "passed",
+            finishedAt: nowIso(),
+          });
+        } else if (event.status === "failed") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "failed",
+            errorMessage: event.errorMessage ?? null,
+            finishedAt: nowIso(),
+          });
+        } else if (event.status === "skipped") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "skipped",
+            finishedAt: nowIso(),
+          });
+        }
+      },
+      onStep: async (caseIndex, event) => {
+        const runCaseId = runCaseIds[caseIndex];
+        if (!runCaseId) return;
+        const key = `${caseIndex}:${event.position}`;
+
+        if (event.status === "running") {
+          const step = await deps.runs.createRunStep({
+            id: ulid(),
+            runCaseId,
+            position: event.position,
+            stepType: event.stepType,
+            stepPayloadJson: JSON.stringify(event.payload),
+            status: "running",
+            startedAt: nowIso(),
+          });
+          stepRowIds.set(key, step.id);
+          return;
+        }
+
+        const stepId = stepRowIds.get(key);
+        if (!stepId) return;
+
+        let evidencePath: string | null = null;
+        if (event.status === "failed") {
+          try {
+            const shot = await ui.screenshot(
+              `case${caseIndex}-step${event.position}-fail`,
+            );
+            if (shot) {
+              evidencePath = path.isAbsolute(shot)
+                ? path.relative(deps.artifactsDir, shot)
+                : shot;
+            }
+          } catch {
+            /* screenshot best-effort */
+          }
+        }
+
+        await deps.runs.updateRunStep(stepId, {
+          status: event.status,
           errorMessage: event.errorMessage ?? null,
+          durationMs: event.durationMs ?? null,
+          evidencePath,
           finishedAt: nowIso(),
         });
-      } else if (event.status === "skipped") {
-        await deps.runs.updateRunCase(runCaseId, {
-          status: "skipped",
-          finishedAt: nowIso(),
-        });
-      }
-    },
-    onStep: async (caseIndex, event) => {
-      const runCaseId = runCaseIds[caseIndex];
-      if (!runCaseId) return;
-      const key = `${caseIndex}:${event.position}`;
-
-      if (event.status === "running") {
-        const step = await deps.runs.createRunStep({
-          id: ulid(),
-          runCaseId,
-          position: event.position,
-          stepType: event.stepType,
-          stepPayloadJson: JSON.stringify(event.payload),
-          status: "running",
-          startedAt: nowIso(),
-        });
-        stepRowIds.set(key, step.id);
-        return;
-      }
-
-      const stepId = stepRowIds.get(key);
-      if (!stepId) return;
-      await deps.runs.updateRunStep(stepId, {
-        status: event.status,
-        errorMessage: event.errorMessage ?? null,
-        durationMs: event.durationMs ?? null,
-        finishedAt: nowIso(),
-      });
-    },
-  });
+      },
+    });
+  } finally {
+    try {
+      await ui.finalize();
+    } catch {
+      /* ignore finalize errors */
+    }
+  }
 
   const runCases = await deps.runs.listRunCases(run.id);
+
+  const midsceneAbs = ui.getReportPath();
+  let reportMidscenePath: string | null = null;
+  if (midsceneAbs) {
+    reportMidscenePath = path.isAbsolute(midsceneAbs)
+      ? path.relative(deps.artifactsDir, midsceneAbs)
+      : midsceneAbs;
+    if (reportMidscenePath.startsWith("..")) {
+      reportMidscenePath = midsceneAbs;
+    }
+  } else {
+    const midDir = path.join("runs", run.id, "midscene");
+    const absMid = path.join(deps.artifactsDir, midDir);
+    if (fs.existsSync(absMid)) {
+      reportMidscenePath = midDir;
+    }
+  }
+  const hasMidsceneReport = Boolean(reportMidscenePath);
+
+  // Readable per-case error/reason for workbench FailureCard
+  const caseSummaries: {
+    caseId: string | null;
+    caseSlug: string;
+    caseName: string;
+    status: string;
+    error: string | null;
+    reason: string | null;
+    durationMs: number | null;
+    evidencePath: string | null;
+    evidenceUrl: string | null;
+    reportUrl: string | null;
+    failedStep: { position: number; stepType: string } | null;
+  }[] = [];
+
+  for (const rc of runCases) {
+    const steps = await deps.runs.listRunSteps(rc.id);
+    const failedStep = steps.find((s) => s.status === "failed");
+    let payload: Record<string, unknown> | undefined;
+    if (failedStep?.stepPayloadJson) {
+      try {
+        payload = JSON.parse(failedStep.stepPayloadJson) as Record<
+          string,
+          unknown
+        >;
+      } catch {
+        payload = undefined;
+      }
+    }
+    const error = rc.errorMessage ?? failedStep?.errorMessage ?? null;
+    const evidencePath = failedStep?.evidencePath ?? null;
+    const reason = buildReasonV1(
+      rc.caseName,
+      error,
+      failedStep
+        ? {
+            position: failedStep.position,
+            stepType: failedStep.stepType,
+            payload,
+          }
+        : null,
+      {
+        hasEvidence: Boolean(evidencePath),
+        hasReport: hasMidsceneReport,
+      },
+    );
+    const started = rc.startedAt ? Date.parse(rc.startedAt) : NaN;
+    const finished = rc.finishedAt ? Date.parse(rc.finishedAt) : NaN;
+    const evidenceUrl =
+      evidencePath != null
+        ? `/api/runs/${run.id}/files/${toFileApiPath(evidencePath, run.id)}`
+        : null;
+    caseSummaries.push({
+      caseId: rc.caseId,
+      caseSlug: rc.caseSlug,
+      caseName: rc.caseName,
+      status: rc.status,
+      error,
+      reason,
+      durationMs:
+        !Number.isNaN(started) && !Number.isNaN(finished) && finished >= started
+          ? finished - started
+          : null,
+      evidencePath,
+      evidenceUrl,
+      reportUrl: hasMidsceneReport ? `/api/runs/${run.id}/report` : null,
+      failedStep:
+        failedStep != null
+          ? {
+              position: failedStep.position,
+              stepType: failedStep.stepType,
+            }
+          : null,
+    });
+  }
+
   const summary = {
     passed: suiteResult.passed,
     totalCases: runCases.length,
@@ -328,6 +478,9 @@ export async function runExecuteJob(
     failedCases: runCases.filter((c) => c.status === "failed").length,
     skippedCases: runCases.filter((c) => c.status === "skipped").length,
     caseResults: suiteResult.caseResults,
+    cases: caseSummaries,
+    driverMode: ui.driverMode,
+    reportMidscenePath,
   };
 
   const { artifactsPath, reportSummaryPath } = writeRunJson(
@@ -339,6 +492,7 @@ export async function runExecuteJob(
       status: suiteResult.passed ? "passed" : "failed",
       target: resolved.targetSnapshot,
       session: session.status,
+      driverMode: ui.driverMode,
       summary,
       finishedAt: nowIso(),
     },
@@ -349,11 +503,68 @@ export async function runExecuteJob(
     summaryJson: JSON.stringify(summary),
     artifactsPath,
     reportSummaryPath,
+    reportMidscenePath,
     finishedAt: nowIso(),
   });
 
   await deps.jobs.transition(jobId, "running", "succeeded", {
-    resultJson: JSON.stringify({ runId: run.id, passed: suiteResult.passed }),
+    resultJson: JSON.stringify({
+      runId: run.id,
+      passed: suiteResult.passed,
+      driverMode: ui.driverMode,
+      reportMidscenePath,
+    }),
     finishedAt: nowIso(),
   });
+}
+
+/** Strip artifacts prefix so file API path is relative to the run folder. */
+function toFileApiPath(evidencePath: string, runId: string): string {
+  const normalized = evidencePath.replace(/\\/g, "/");
+  const prefix = `runs/${runId}/`;
+  if (normalized.startsWith(prefix)) {
+    return normalized.slice(prefix.length);
+  }
+  // midscene screenshots may be absolute or already under midscene/
+  const mid = `/${runId}/midscene/`;
+  const idx = normalized.indexOf(mid);
+  if (idx >= 0) {
+    return `midscene/${normalized.slice(idx + mid.length)}`;
+  }
+  return normalized.replace(/^\/+/, "");
+}
+
+/** Local reason builder for execute-pipeline (mirrors workbench reasonV1). */
+function buildReasonV1(
+  caseName: string,
+  errorMessage: string | null | undefined,
+  failedStep?: {
+    position: number;
+    stepType: string;
+    payload?: Record<string, unknown>;
+  } | null,
+  opts?: { hasEvidence?: boolean; hasReport?: boolean },
+): string | null {
+  if (!errorMessage && !failedStep) return null;
+  let base: string;
+  if (failedStep) {
+    const summaryText =
+      (typeof failedStep.payload?.instruction === "string" &&
+        failedStep.payload.instruction) ||
+      (typeof failedStep.payload?.act === "string" && failedStep.payload.act) ||
+      (typeof failedStep.payload?.assert === "string" &&
+        failedStep.payload.assert) ||
+      (typeof failedStep.payload?.target === "string" &&
+        failedStep.payload.target) ||
+      errorMessage ||
+      "未知错误";
+    base = `步骤 ${failedStep.position + 1}（${failedStep.stepType}）失败：${String(summaryText).slice(0, 200)}。`;
+  } else {
+    base = `${caseName} 失败：${(errorMessage ?? "未知错误").slice(0, 200)}。`;
+  }
+  const tails: string[] = [];
+  if (opts?.hasEvidence) tails.push("已保留失败截图");
+  if (opts?.hasReport) tails.push("详见 Midscene 报告");
+  if (tails.length === 0) tails.push("详见报告/截图");
+  return `${base}${tails.join("；")}。`;
 }

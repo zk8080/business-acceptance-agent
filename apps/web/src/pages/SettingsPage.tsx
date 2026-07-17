@@ -1,12 +1,46 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 
+type UiDriverMode = "midscene" | "noop" | "stub";
+type SettingsTab = "session" | "midscene" | "generator";
+
+const TABS: { id: SettingsTab; label: string; desc: string }[] = [
+  { id: "session", label: "会话与执行", desc: "CDP、业务页、Driver、Suite" },
+  { id: "midscene", label: "Midscene", desc: "真 UI 执行模型" },
+  { id: "generator", label: "生成模型", desc: "用例 LLM 生成" },
+];
+
+function Field({
+  label,
+  hint,
+  children,
+  className = "",
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={`settings-field ${className}`}>
+      <span className="settings-label">
+        {label}
+        {hint ? <span className="settings-hint">{hint}</span> : null}
+      </span>
+      {children}
+    </label>
+  );
+}
+
 export function SettingsPage() {
+  const [tab, setTab] = useState<SettingsTab>("session");
+
   const [cdpUrl, setCdpUrl] = useState("http://127.0.0.1:9222");
   const [urlIncludes, setUrlIncludes] = useState("");
   const [titleIncludes, setTitleIncludes] = useState("");
   const [onCaseFail, setOnCaseFail] = useState<"continue" | "stop">("continue");
-  const [uiDriverMode, setUiDriverMode] = useState<"stub" | "noop">("noop");
+  const [uiDriverMode, setUiDriverMode] = useState<UiDriverMode>("midscene");
+  const [appDisplayName, setAppDisplayName] = useState("业务验收");
 
   const [generatorBaseUrl, setGeneratorBaseUrl] = useState(
     "https://api.openai.com/v1",
@@ -15,6 +49,21 @@ export function SettingsPage() {
   const [generatorApiKey, setGeneratorApiKey] = useState("");
   const [clearApiKey, setClearApiKey] = useState(false);
   const [keyHint, setKeyHint] = useState<string | null>(null);
+
+  const [midsceneBaseUrl, setMidsceneBaseUrl] = useState(
+    "https://api.openai.com/v1",
+  );
+  const [midsceneModel, setMidsceneModel] = useState("");
+  const [midsceneFamily, setMidsceneFamily] = useState("");
+  const [midsceneApiKey, setMidsceneApiKey] = useState("");
+  const [clearMidsceneKey, setClearMidsceneKey] = useState(false);
+  const [midKeyHint, setMidKeyHint] = useState<string | null>(null);
+
+  const [smokeSuiteId, setSmokeSuiteId] = useState("");
+  const [fullSuiteId, setFullSuiteId] = useState("");
+  const [suites, setSuites] = useState<
+    { id: string; slug: string; name: string }[]
+  >([]);
 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,8 +75,18 @@ export function SettingsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const s = await api.getSettings();
+        const [s, suiteRes] = await Promise.all([
+          api.getSettings(),
+          api.listSuites(),
+        ]);
         setSettings(s);
+        const items = (suiteRes.items ?? []) as {
+          id: string;
+          slug: string;
+          name: string;
+        }[];
+        setSuites(items);
+
         if (typeof s.cdp_url === "string") setCdpUrl(s.cdp_url);
         if (
           s.on_case_fail_default === "stop" ||
@@ -35,8 +94,15 @@ export function SettingsPage() {
         ) {
           setOnCaseFail(s.on_case_fail_default);
         }
-        if (s.ui_driver_mode === "stub" || s.ui_driver_mode === "noop") {
+        if (
+          s.ui_driver_mode === "midscene" ||
+          s.ui_driver_mode === "noop" ||
+          s.ui_driver_mode === "stub"
+        ) {
           setUiDriverMode(s.ui_driver_mode);
+        }
+        if (typeof s.app_display_name === "string" && s.app_display_name) {
+          setAppDisplayName(s.app_display_name);
         }
         const bp = s.business_page as
           | { urlIncludes?: string[]; titleIncludes?: string[] }
@@ -55,13 +121,49 @@ export function SettingsPage() {
         if (typeof s.generator_api_key_hint === "string") {
           setKeyHint(s.generator_api_key_hint);
         }
+        if (typeof s.midscene_base_url === "string" && s.midscene_base_url) {
+          setMidsceneBaseUrl(s.midscene_base_url);
+        }
+        if (typeof s.midscene_model === "string" && s.midscene_model) {
+          setMidsceneModel(s.midscene_model);
+        }
+        if (
+          typeof s.midscene_model_family === "string" &&
+          s.midscene_model_family
+        ) {
+          setMidsceneFamily(s.midscene_model_family);
+        }
+        if (typeof s.midscene_api_key_hint === "string") {
+          setMidKeyHint(s.midscene_api_key_hint);
+        }
+        if (typeof s.smoke_suite_id === "string") {
+          setSmokeSuiteId(s.smoke_suite_id);
+        }
+        if (typeof s.full_suite_id === "string") {
+          setFullSuiteId(s.full_suite_id);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "加载失败");
       }
     })();
   }, []);
 
-  async function save() {
+  function applySettingsHints(next: Record<string, unknown>) {
+    setSettings(next);
+    if (typeof next.generator_api_key_hint === "string") {
+      setKeyHint(next.generator_api_key_hint);
+    } else {
+      setKeyHint(null);
+    }
+    if (typeof next.midscene_api_key_hint === "string") {
+      setMidKeyHint(next.midscene_api_key_hint);
+    } else {
+      setMidKeyHint(null);
+    }
+  }
+
+  /** Save only the fields belonging to one tab (partial PUT). */
+  async function saveTab(which: SettingsTab) {
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -72,38 +174,75 @@ export function SettingsPage() {
           .map((s) => s.trim())
           .filter(Boolean);
 
-      const payload: Parameters<typeof api.updateSettings>[0] = {
-        cdp_url: cdpUrl.trim(),
-        business_page: {
-          urlIncludes: split(urlIncludes),
-          titleIncludes: split(titleIncludes),
-        },
-        on_case_fail_default: onCaseFail,
-        ui_driver_mode: uiDriverMode,
-        generator_base_url: generatorBaseUrl.trim(),
-        generator_model: generatorModel.trim(),
-      };
+      let payload: Parameters<typeof api.updateSettings>[0] = {};
 
-      if (clearApiKey) {
-        payload.clear_generator_api_key = true;
-      } else if (generatorApiKey.trim()) {
-        payload.generator_api_key = generatorApiKey.trim();
+      if (which === "session") {
+        payload = {
+          cdp_url: cdpUrl.trim(),
+          business_page: {
+            urlIncludes: split(urlIncludes),
+            titleIncludes: split(titleIncludes),
+          },
+          on_case_fail_default: onCaseFail,
+          ui_driver_mode: uiDriverMode,
+          app_display_name: appDisplayName.trim() || "业务验收",
+          smoke_suite_id: smokeSuiteId || "",
+          full_suite_id: fullSuiteId || "",
+        };
+      } else if (which === "midscene") {
+        payload = {
+          midscene_base_url: midsceneBaseUrl.trim(),
+          midscene_model: midsceneModel.trim(),
+          midscene_model_family: midsceneFamily.trim(),
+        };
+        if (clearMidsceneKey) {
+          payload.clear_midscene_api_key = true;
+        } else if (midsceneApiKey.trim()) {
+          payload.midscene_api_key = midsceneApiKey.trim();
+        }
+      } else {
+        payload = {
+          generator_base_url: generatorBaseUrl.trim(),
+          generator_model: generatorModel.trim(),
+        };
+        if (clearApiKey) {
+          payload.clear_generator_api_key = true;
+        } else if (generatorApiKey.trim()) {
+          payload.generator_api_key = generatorApiKey.trim();
+        }
       }
 
       const next = await api.updateSettings(payload);
-      setSettings(next);
-      setGeneratorApiKey("");
-      setClearApiKey(false);
-      if (typeof next.generator_api_key_hint === "string") {
-        setKeyHint(next.generator_api_key_hint);
-      } else {
-        setKeyHint(null);
+      applySettingsHints(next);
+
+      if (which === "midscene") {
+        setMidsceneApiKey("");
+        setClearMidsceneKey(false);
       }
-      setMessage(
-        next.generator_configured
-          ? "已保存。生成模型已就绪，可在「粘贴大白话」使用 AI 生成。"
-          : "已保存。生成模型仍未就绪：请填写 API Key 与模型名。",
-      );
+      if (which === "generator") {
+        setGeneratorApiKey("");
+        setClearApiKey(false);
+      }
+
+      const tabLabel =
+        TABS.find((t) => t.id === which)?.label ?? which;
+      const parts: string[] = [`已保存「${tabLabel}」。`];
+      if (which === "midscene") {
+        parts.push(
+          next.midscene_configured
+            ? "Midscene 就绪。"
+            : "Midscene 未就绪（需 API Key + Model）。",
+        );
+      } else if (which === "generator") {
+        parts.push(
+          next.generator_configured
+            ? "生成模型就绪。"
+            : "生成模型未就绪（需 API Key + Model）。",
+        );
+      } else if (uiDriverMode === "noop") {
+        parts.push("当前 Driver 为 noop 调试模式。");
+      }
+      setMessage(parts.join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -111,196 +250,354 @@ export function SettingsPage() {
     }
   }
 
+  const midReady = Boolean(settings?.midscene_configured);
+  const genReady = Boolean(settings?.generator_configured);
+
+  function tabBadge(id: SettingsTab): { text: string; cls: string } | null {
+    if (id === "session") {
+      return {
+        text: uiDriverMode,
+        cls:
+          uiDriverMode === "midscene"
+            ? "ok"
+            : uiDriverMode === "noop"
+              ? "warn"
+              : "muted",
+      };
+    }
+    if (id === "midscene") {
+      return midReady
+        ? { text: "就绪", cls: "ok" }
+        : { text: "未就绪", cls: "bad" };
+    }
+    if (id === "generator") {
+      return genReady
+        ? { text: "就绪", cls: "ok" }
+        : { text: "未就绪", cls: "bad" };
+    }
+    return null;
+  }
+
   return (
-    <div className="stack">
-      <div>
-        <h1>设置</h1>
-        <p className="lead">
-          CDP、业务页与 <strong>LLM 生成模型</strong> 均可在此配置（保存在本机
-          SQLite）。密钥不会出现在用例/报告中。
-        </p>
+    <div className="settings-page">
+      <header className="settings-head">
+        <div>
+          <h1>设置</h1>
+          <p className="settings-sub">
+            各 Tab 独立保存，只写入当前页字段。密钥仅存本机 SQLite，不进用例与报告。
+          </p>
+        </div>
+      </header>
+
+      {(error || message) && (
+        <div className={`settings-toast ${error ? "is-error" : "is-ok"}`}>
+          {error ?? message}
+        </div>
+      )}
+
+      <div className="settings-tabs" role="tablist" aria-label="设置分组">
+        {TABS.map((t) => {
+          const badge = tabBadge(t.id);
+          const selected = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`settings-tab-${t.id}`}
+              aria-selected={selected}
+              aria-controls={`settings-panel-${t.id}`}
+              className={`settings-tab ${selected ? "is-active" : ""}`}
+              onClick={() => setTab(t.id)}
+            >
+              <span className="settings-tab-label">{t.label}</span>
+              <span className="settings-tab-desc">{t.desc}</span>
+              {badge ? (
+                <span className={`badge ${badge.cls}`}>{badge.text}</span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
-      {error ? <p className="error">{error}</p> : null}
-      {message ? <p className="muted">{message}</p> : null}
-
-      <section className="card stack">
-        <h2>会话 / 执行</h2>
-        <label>
-          <div>
-            <strong>CDP URL</strong>
-          </div>
-          <input
-            value={cdpUrl}
-            onChange={(e) => setCdpUrl(e.target.value)}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder="http://127.0.0.1:9222"
-          />
-        </label>
-
-        <label>
-          <div>
-            <strong>业务页 URL 包含</strong>
-            <span className="muted">（每行一条，命中任一即可）</span>
-          </div>
-          <textarea
-            value={urlIncludes}
-            onChange={(e) => setUrlIncludes(e.target.value)}
-            rows={3}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder={"/hotline\nexample.com/app"}
-          />
-        </label>
-
-        <label>
-          <div>
-            <strong>业务页标题包含</strong>
-            <span className="muted">
-              （可选；与 URL 规则同时存在时需同时满足）
-            </span>
-          </div>
-          <textarea
-            value={titleIncludes}
-            onChange={(e) => setTitleIncludes(e.target.value)}
-            rows={2}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder="热线管理"
-          />
-        </label>
-
-        <label>
-          <div>
-            <strong>默认 onCaseFail</strong>
-          </div>
-          <select
-            value={onCaseFail}
-            onChange={(e) =>
-              setOnCaseFail(e.target.value as "continue" | "stop")
-            }
-            style={{ marginTop: "0.35rem", padding: "0.45rem" }}
+      <div className="settings-tab-panels">
+        {tab === "session" ? (
+          <section
+            className="settings-panel settings-panel-tab"
+            role="tabpanel"
+            id="settings-panel-session"
+            aria-labelledby="settings-tab-session"
           >
-            <option value="continue">continue</option>
-            <option value="stop">stop</option>
-          </select>
-        </label>
+            <div className="settings-fields">
+              <div className="settings-row-2">
+                <Field label="应用显示名">
+                  <input
+                    value={appDisplayName}
+                    onChange={(e) => setAppDisplayName(e.target.value)}
+                    placeholder="业务验收"
+                  />
+                </Field>
+                <Field label="CDP URL">
+                  <input
+                    value={cdpUrl}
+                    onChange={(e) => setCdpUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:9222"
+                    className="mono"
+                  />
+                </Field>
+              </div>
 
-        <label>
-          <div>
-            <strong>UI Driver 模式</strong>
-            <span className="muted">
-              （noop=流水线干跑；stub=未接 Midscene 时 act/assert 会失败）
-            </span>
-          </div>
-          <select
-            value={uiDriverMode}
-            onChange={(e) =>
-              setUiDriverMode(e.target.value as "stub" | "noop")
-            }
-            style={{ marginTop: "0.35rem", padding: "0.45rem" }}
-          >
-            <option value="noop">noop（推荐当前阶段）</option>
-            <option value="stub">stub</option>
-          </select>
-        </label>
-      </section>
+              <div className="settings-row-2">
+                <Field label="业务页 URL 包含" hint="每行一条">
+                  <textarea
+                    value={urlIncludes}
+                    onChange={(e) => setUrlIncludes(e.target.value)}
+                    rows={3}
+                    placeholder={"/hotline\nexample.com/app"}
+                    className="mono"
+                  />
+                </Field>
+                <Field label="业务页标题包含" hint="可选">
+                  <textarea
+                    value={titleIncludes}
+                    onChange={(e) => setTitleIncludes(e.target.value)}
+                    rows={3}
+                    placeholder="热线管理"
+                  />
+                </Field>
+              </div>
 
-      <section className="card stack">
-        <h2>生成模型（LLM）</h2>
-        <p className="muted">
-          OpenAI 兼容 Chat Completions。优先使用本页配置；未填的项可回退环境变量。
-          保存后<strong>立即生效</strong>，无需重启 daemon。
-        </p>
+              <div className="settings-row-2">
+                <Field label="默认 onCaseFail">
+                  <select
+                    value={onCaseFail}
+                    onChange={(e) =>
+                      setOnCaseFail(e.target.value as "continue" | "stop")
+                    }
+                  >
+                    <option value="continue">continue</option>
+                    <option value="stop">stop</option>
+                  </select>
+                </Field>
+                <Field label="UI Driver" hint="验收默认 midscene">
+                  <select
+                    value={uiDriverMode}
+                    onChange={(e) =>
+                      setUiDriverMode(e.target.value as UiDriverMode)
+                    }
+                  >
+                    <option value="midscene">midscene（验收）</option>
+                    <option value="noop">noop（调试干跑）</option>
+                    <option value="stub">stub</option>
+                  </select>
+                </Field>
+              </div>
 
-        {settings ? (
-          <p>
-            状态：{" "}
-            <span
-              className={`badge ${settings.generator_configured ? "ok" : "bad"}`}
-            >
-              {settings.generator_configured
-                ? `已就绪${
-                    settings.generator_source
-                      ? ` · ${String(settings.generator_source)}`
-                      : ""
-                  }`
-                : "未就绪"}
-            </span>
-            {keyHint ? (
-              <span className="muted"> · 已存 Key {keyHint}</span>
-            ) : null}
-          </p>
+              {uiDriverMode === "noop" ? (
+                <p className="settings-warn">
+                  调试模式：结果不可用于业务验收。
+                </p>
+              ) : null}
+
+              <div className="settings-row-2">
+                <Field label="冒烟 suite">
+                  <select
+                    value={smokeSuiteId}
+                    onChange={(e) => setSmokeSuiteId(e.target.value)}
+                  >
+                    <option value="">未绑定</option>
+                    {suites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.slug})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="全量 suite">
+                  <select
+                    value={fullSuiteId}
+                    onChange={(e) => setFullSuiteId(e.target.value)}
+                  >
+                    <option value="">未绑定</option>
+                    {suites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.slug})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+            </div>
+            <div className="settings-panel-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={saving}
+                onClick={() => void saveTab("session")}
+              >
+                {saving && tab === "session" ? "保存中…" : "保存本页"}
+              </button>
+            </div>
+          </section>
         ) : null}
 
-        <label>
-          <div>
-            <strong>API Base URL</strong>
-          </div>
-          <input
-            value={generatorBaseUrl}
-            onChange={(e) => setGeneratorBaseUrl(e.target.value)}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder="https://api.openai.com/v1"
-          />
-        </label>
-
-        <label>
-          <div>
-            <strong>Model</strong>
-          </div>
-          <input
-            value={generatorModel}
-            onChange={(e) => setGeneratorModel(e.target.value)}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder="gpt-4o-mini"
-          />
-        </label>
-
-        <label>
-          <div>
-            <strong>API Key</strong>
-            <span className="muted">
-              {keyHint
-                ? `（已保存 ${keyHint}，留空表示不修改）`
-                : "（仅保存在本机 SQLite）"}
-            </span>
-          </div>
-          <input
-            type="password"
-            autoComplete="off"
-            value={generatorApiKey}
-            onChange={(e) => {
-              setGeneratorApiKey(e.target.value);
-              setClearApiKey(false);
-            }}
-            style={{ width: "100%", marginTop: "0.35rem", padding: "0.45rem" }}
-            placeholder={keyHint ? "输入新 Key 以覆盖" : "sk-..."}
-          />
-        </label>
-
-        {keyHint ? (
-          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-            <input
-              type="checkbox"
-              checked={clearApiKey}
-              onChange={(e) => {
-                setClearApiKey(e.target.checked);
-                if (e.target.checked) setGeneratorApiKey("");
-              }}
-            />
-            <span>清除已保存的 API Key（回退环境变量）</span>
-          </label>
+        {tab === "midscene" ? (
+          <section
+            className="settings-panel settings-panel-tab"
+            role="tabpanel"
+            id="settings-panel-midscene"
+            aria-labelledby="settings-tab-midscene"
+          >
+            <p className="settings-panel-desc">
+              用于 act / assert / query 真操作，与生成模型分离。未填项回退
+              MIDSCENE_* / BAA_MIDSCENE_*。
+              {midKeyHint ? ` 已存 Key ${midKeyHint}。` : ""}
+            </p>
+            <div className="settings-fields">
+              <Field label="Base URL">
+                <input
+                  value={midsceneBaseUrl}
+                  onChange={(e) => setMidsceneBaseUrl(e.target.value)}
+                  placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
+                  className="mono"
+                />
+              </Field>
+              <div className="settings-row-2">
+                <Field label="Model">
+                  <input
+                    value={midsceneModel}
+                    onChange={(e) => setMidsceneModel(e.target.value)}
+                    placeholder="qwen-vl-max"
+                    className="mono"
+                  />
+                </Field>
+                <Field label="Family" hint="如 qwen2.5-vl">
+                  <input
+                    value={midsceneFamily}
+                    onChange={(e) => setMidsceneFamily(e.target.value)}
+                    placeholder="qwen2.5-vl"
+                    className="mono"
+                  />
+                </Field>
+              </div>
+              <Field
+                label="API Key"
+                hint={midKeyHint ? `已存 ${midKeyHint}，留空不改` : "仅本机"}
+              >
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={midsceneApiKey}
+                  onChange={(e) => {
+                    setMidsceneApiKey(e.target.value);
+                    setClearMidsceneKey(false);
+                  }}
+                  placeholder={midKeyHint ? "输入新 Key 覆盖" : "sk-..."}
+                  className="mono"
+                />
+              </Field>
+              {midKeyHint ? (
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={clearMidsceneKey}
+                    onChange={(e) => {
+                      setClearMidsceneKey(e.target.checked);
+                      if (e.target.checked) setMidsceneApiKey("");
+                    }}
+                  />
+                  <span>清除已存 Key，回退环境变量</span>
+                </label>
+              ) : null}
+            </div>
+            <div className="settings-panel-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={saving}
+                onClick={() => void saveTab("midscene")}
+              >
+                {saving && tab === "midscene" ? "保存中…" : "保存本页"}
+              </button>
+            </div>
+          </section>
         ) : null}
-      </section>
 
-      <div>
-        <button
-          className="primary"
-          type="button"
-          disabled={saving}
-          onClick={() => void save()}
-        >
-          {saving ? "保存中…" : "保存全部设置"}
-        </button>
+        {tab === "generator" ? (
+          <section
+            className="settings-panel settings-panel-tab"
+            role="tabpanel"
+            id="settings-panel-generator"
+            aria-labelledby="settings-tab-generator"
+          >
+            <p className="settings-panel-desc">
+              OpenAI 兼容 Chat Completions，仅用于用例生成，不覆盖 Midscene。
+              {keyHint ? ` 已存 Key ${keyHint}。` : ""}
+              {settings?.generator_source
+                ? ` 来源：${String(settings.generator_source)}。`
+                : ""}
+            </p>
+            <div className="settings-fields">
+              <Field label="Base URL">
+                <input
+                  value={generatorBaseUrl}
+                  onChange={(e) => setGeneratorBaseUrl(e.target.value)}
+                  placeholder="https://api.openai.com/v1"
+                  className="mono"
+                />
+              </Field>
+              <div className="settings-row-2">
+                <Field label="Model">
+                  <input
+                    value={generatorModel}
+                    onChange={(e) => setGeneratorModel(e.target.value)}
+                    placeholder="gpt-4o-mini"
+                    className="mono"
+                  />
+                </Field>
+                <Field
+                  label="API Key"
+                  hint={keyHint ? `已存 ${keyHint}，留空不改` : "仅本机"}
+                >
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={generatorApiKey}
+                    onChange={(e) => {
+                      setGeneratorApiKey(e.target.value);
+                      setClearApiKey(false);
+                    }}
+                    placeholder={keyHint ? "输入新 Key 覆盖" : "sk-..."}
+                    className="mono"
+                  />
+                </Field>
+              </div>
+              {keyHint ? (
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={clearApiKey}
+                    onChange={(e) => {
+                      setClearApiKey(e.target.checked);
+                      if (e.target.checked) setGeneratorApiKey("");
+                    }}
+                  />
+                  <span>清除已存 Key，回退环境变量</span>
+                </label>
+              ) : null}
+            </div>
+            <div className="settings-panel-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={saving}
+                onClick={() => void saveTab("generator")}
+              >
+                {saving && tab === "generator" ? "保存中…" : "保存本页"}
+              </button>
+            </div>
+          </section>
+        ) : null}
       </div>
     </div>
   );

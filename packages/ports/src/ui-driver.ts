@@ -25,4 +25,11 @@ export interface UiDriver {
   query(params: QueryParams): Promise<string | null>;
   wait(params: WaitParams): Promise<void>;
   screenshot(label?: string): Promise<string | null>;
+  /**
+   * Optional: flush reports / release resources after a suite run.
+   * Returns absolute path to a report file when available.
+   */
+  finalize?(): Promise<string | null>;
+  /** Optional: path to Midscene (or other) HTML report if already known. */
+  getReportPath?(): string | null;
 }

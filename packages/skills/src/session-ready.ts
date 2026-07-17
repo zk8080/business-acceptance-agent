@@ -6,6 +6,11 @@ export interface SessionReadyInput {
   cdpUrl: string;
   urlIncludes?: string[];
   titleIncludes?: string[];
+  /**
+   * Bring the matched tab/window to front.
+   * Default false for status polling; true for execute / explicit connect.
+   */
+  bringToFront?: boolean;
 }
 
 export interface SessionReadyResult {
@@ -22,6 +27,7 @@ function hasCriteria(input: SessionReadyInput): boolean {
 
 /**
  * Playbook: attach → select_page (when criteria present) → status.
+ * Does not steal window focus unless bringToFront is true.
  */
 export async function sessionReady(
   browser: BrowserTools,
@@ -32,10 +38,13 @@ export async function sessionReady(
 
     if (hasCriteria(input)) {
       try {
-        await browser.selectPage({
-          urlIncludes: input.urlIncludes,
-          titleIncludes: input.titleIncludes,
-        });
+        await browser.selectPage(
+          {
+            urlIncludes: input.urlIncludes,
+            titleIncludes: input.titleIncludes,
+          },
+          { bringToFront: Boolean(input.bringToFront) },
+        );
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         let pages: SessionStatusResult["pages"];

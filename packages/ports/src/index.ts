@@ -1,4 +1,5 @@
 export type {
+  CasePriority,
   CaseRecord,
   CaseRepo,
   CreateCaseInput,
@@ -29,6 +30,7 @@ export type { SettingsRepo } from "./settings-repo.js";
 export type {
   PageInfo,
   SelectPageCriteria,
+  SelectPageOptions,
   SessionProvider,
   SessionStatusResult,
 } from "./session.js";

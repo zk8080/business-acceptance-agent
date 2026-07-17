@@ -7,6 +7,7 @@ import {
   UpdateSettingsSchema,
   UpsertCaseSchema,
 } from "@baa/schema";
+import { registerArtifactRoutes } from "./artifact-routes.js";
 import type { DaemonContext } from "./composition.js";
 
 const VERSION = "0.1.0";
@@ -25,7 +26,12 @@ export function createHttpApp(ctx: DaemonContext): Hono {
   app.use(
     "*",
     cors({
-      origin: ["http://127.0.0.1:5173", "http://localhost:5173"],
+      origin: [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
+      ],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     }),
   );
@@ -55,6 +61,24 @@ export function createHttpApp(ctx: DaemonContext): Hono {
   app.get("/api/session", async (c) => {
     const status = await ctx.services.getSessionStatus();
     return c.json(status);
+  });
+
+  /**
+   * One-click connect: attach CDP (+ optional spawn Chrome with remote debug).
+   * Body: { launchChrome?: boolean }  default true for convenience.
+   */
+  app.post("/api/session/connect", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      launchChrome?: boolean;
+    };
+    const launchChrome = body.launchChrome !== false;
+    const result = await ctx.services.connectSession({ launchChrome });
+    return c.json(result);
+  });
+
+  app.get("/api/workbench", async (c) => {
+    const workbench = await ctx.services.getWorkbench();
+    return c.json(workbench);
   });
 
   app.get("/api/cases", async (c) => {
@@ -179,6 +203,8 @@ export function createHttpApp(ctx: DaemonContext): Hono {
     const settings = await ctx.services.updateSettings(parsed.data);
     return c.json(settings);
   });
+
+  registerArtifactRoutes(app, ctx);
 
   return app;
 }

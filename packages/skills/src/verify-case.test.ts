@@ -25,6 +25,13 @@ function mockUi(): UiTools & { calls: string[] } {
     async screenshot() {
       return null;
     },
+    async finalize() {
+      return null;
+    },
+    getReportPath() {
+      return null;
+    },
+    driverMode: "mock",
   };
 }
 

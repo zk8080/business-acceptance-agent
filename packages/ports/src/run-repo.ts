@@ -121,5 +121,13 @@ export interface RunRepo {
     >,
   ): Promise<RunStepRecord>;
   listRunSteps(runCaseId: string): Promise<RunStepRecord[]>;
+  /**
+   * Recent statuses for a case across runs (newest first).
+   * Used for workbench sparkline history.
+   */
+  listCaseHistory(
+    caseId: string,
+    limit?: number,
+  ): Promise<{ status: string; runId: string; startedAt: string }[]>;
   abortRunning(reason: string): Promise<number>;
 }

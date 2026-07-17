@@ -1,0 +1,235 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { Page } from "playwright-core";
+import type {
+  AssertParams,
+  InputParams,
+  QueryParams,
+  UiDriver,
+  WaitParams,
+} from "@baa/ports";
+import { PlaywrightAgent } from "@midscene/web/playwright";
+import type { MidsceneConfig } from "./midscene-config.js";
+import { midsceneModelConfigBag } from "./midscene-config.js";
+
+export interface MidsceneUiDriverOptions {
+  /** Active page from CdpAttachProvider after session_ready */
+  getPage: () => Page | null;
+  model: MidsceneConfig;
+  /**
+   * Absolute path for Midscene run artifacts (reports under `<runDir>/report/`).
+   * Maps to MIDSCENE_RUN_DIR for the agent lifetime.
+   */
+  runDir: string;
+  /** Optional report file base name (without path). */
+  reportFileName?: string;
+  /** Suppress Midscene console report spam (default true → autoPrintReportMsg false). */
+  quiet?: boolean;
+}
+
+/**
+ * Real UiDriver backed by Midscene PlaywrightAgent on a CDP-attached page.
+ */
+export class MidsceneUiDriver implements UiDriver {
+  private agent: PlaywrightAgent | null = null;
+  private previousRunDir: string | undefined;
+  private reportPath: string | null = null;
+  private readonly options: MidsceneUiDriverOptions;
+
+  constructor(options: MidsceneUiDriverOptions) {
+    this.options = options;
+  }
+
+  /** Relative or absolute path to the Midscene HTML report, if generated. */
+  getReportPath(): string | null {
+    if (this.reportPath) return this.reportPath;
+    if (this.agent?.reportFile) return this.agent.reportFile;
+    return this.findLatestReport();
+  }
+
+  async act(instruction: string): Promise<void> {
+    const agent = await this.ensureAgent();
+    await agent.aiAct(instruction);
+  }
+
+  async input(params: InputParams): Promise<void> {
+    const agent = await this.ensureAgent();
+    const page = this.requirePage();
+
+    // Empty text = clear field. Midscene aiInput('') is unreliable → DOM fallback.
+    if (params.text === "") {
+      await this.clearInputDom(page, agent, params.target);
+      return;
+    }
+
+    await agent.aiInput(params.target, { value: params.text, mode: "replace" });
+  }
+
+  async assert(params: AssertParams): Promise<void> {
+    const agent = await this.ensureAgent();
+    await agent.aiAssert(params.instruction);
+  }
+
+  async query(params: QueryParams): Promise<string | null> {
+    const agent = await this.ensureAgent();
+    const value = await agent.aiString(params.prompt);
+    if (value === undefined || value === null) return null;
+    const text = String(value).trim();
+    return text.length ? text : null;
+  }
+
+  async wait(params: WaitParams): Promise<void> {
+    if (params.for) {
+      const agent = await this.ensureAgent();
+      await agent.aiWaitFor(params.for, {
+        timeoutMs: params.ms && params.ms > 0 ? params.ms : 15_000,
+      });
+      return;
+    }
+    const ms = params.ms ?? 0;
+    if (ms > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(ms, 120_000)));
+    }
+  }
+
+  async screenshot(label?: string): Promise<string | null> {
+    const page = this.requirePage();
+    fs.mkdirSync(this.options.runDir, { recursive: true });
+    const evidenceDir = path.join(this.options.runDir, "screenshots");
+    fs.mkdirSync(evidenceDir, { recursive: true });
+    const safe =
+      (label ?? "shot")
+        .replace(/[^\w.-]+/g, "_")
+        .slice(0, 64) || "shot";
+    const file = path.join(evidenceDir, `${Date.now()}-${safe}.png`);
+    await page.screenshot({ path: file, type: "png", fullPage: false });
+    return file;
+  }
+
+  /**
+   * Flush Midscene report and tear down agent. Safe to call multiple times.
+   * Returns absolute path to HTML report when available.
+   */
+  async finalize(): Promise<string | null> {
+    try {
+      if (this.agent && !this.agent.destroyed) {
+        // reportFile is updated as the agent runs; capture before destroy
+        if (this.agent.reportFile) {
+          this.reportPath = this.agent.reportFile;
+        }
+        await this.agent.destroy();
+      }
+    } catch {
+      /* ignore destroy errors */
+    } finally {
+      this.agent = null;
+      this.restoreRunDir();
+    }
+
+    if (!this.reportPath) {
+      this.reportPath = this.findLatestReport();
+    }
+    return this.reportPath;
+  }
+
+  private async ensureAgent(): Promise<PlaywrightAgent> {
+    if (this.agent && !this.agent.destroyed) {
+      return this.agent;
+    }
+
+    const page = this.requirePage();
+    fs.mkdirSync(this.options.runDir, { recursive: true });
+    this.previousRunDir = process.env.MIDSCENE_RUN_DIR;
+    process.env.MIDSCENE_RUN_DIR = this.options.runDir;
+
+    const reportName =
+      this.options.reportFileName ??
+      `baa-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+
+    // PlaywrightAgent types Page from 'playwright'; CDP page from playwright-core is runtime-compatible.
+    this.agent = new PlaywrightAgent(page as never, {
+      modelConfig: midsceneModelConfigBag(this.options.model),
+      generateReport: true,
+      reportFileName: reportName,
+      autoPrintReportMsg: this.options.quiet === false,
+    });
+
+    return this.agent;
+  }
+
+  private requirePage(): Page {
+    const page = this.options.getPage();
+    if (!page) {
+      throw new Error(
+        "MidsceneUiDriver: 无 active page。请先完成 session_ready（CDP 附着并选中业务页）。",
+      );
+    }
+    return page;
+  }
+
+  private restoreRunDir(): void {
+    if (this.previousRunDir === undefined) {
+      delete process.env.MIDSCENE_RUN_DIR;
+    } else {
+      process.env.MIDSCENE_RUN_DIR = this.previousRunDir;
+    }
+    this.previousRunDir = undefined;
+  }
+
+  private findLatestReport(): string | null {
+    const reportDir = path.join(this.options.runDir, "report");
+    if (!fs.existsSync(reportDir)) return null;
+    try {
+      const htmls = fs
+        .readdirSync(reportDir)
+        .filter((f) => f.endsWith(".html"))
+        .map((f) => {
+          const full = path.join(reportDir, f);
+          return { full, mtime: fs.statSync(full).mtimeMs };
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      return htmls[0]?.full ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Clear input via locate + DOM, with Midscene aiClearInput as secondary path.
+   */
+  private async clearInputDom(
+    page: Page,
+    agent: PlaywrightAgent,
+    target: string,
+  ): Promise<void> {
+    try {
+      const locate = await agent.aiLocate(target);
+      const [x, y] = locate.center;
+      await page.mouse.click(x, y);
+      await page.evaluate(`(() => {
+        const el = document.activeElement;
+        if (!el) return;
+        if ("value" in el) {
+          el.focus();
+          if (typeof el.select === "function") el.select();
+          el.value = "";
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      })()`);
+      // Cross-platform select-all + delete as belt-and-suspenders
+      const mod = process.platform === "darwin" ? "Meta" : "Control";
+      await page.keyboard.down(mod);
+      await page.keyboard.press("KeyA");
+      await page.keyboard.up(mod);
+      await page.keyboard.press("Backspace");
+    } catch {
+      try {
+        await agent.aiClearInput(target);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`清空输入失败（target=${target}）: ${message}`);
+      }
+    }
+  }
+}

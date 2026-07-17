@@ -325,6 +325,28 @@ export function createSqliteRunRepo(db: SqliteDb): RunRepo {
       return rows.map(mapRunStep);
     },
 
+    async listCaseHistory(caseId, limit = 8) {
+      const rows = db
+        .prepare(
+          `SELECT rc.status AS status, rc.run_id AS run_id, r.started_at AS started_at
+           FROM run_cases rc
+           INNER JOIN runs r ON r.id = rc.run_id
+           WHERE rc.case_id = ?
+           ORDER BY r.started_at DESC
+           LIMIT ?`,
+        )
+        .all(caseId, limit) as {
+        status: string;
+        run_id: string;
+        started_at: string;
+      }[];
+      return rows.map((r) => ({
+        status: r.status,
+        runId: r.run_id,
+        startedAt: r.started_at,
+      }));
+    },
+
     async abortRunning(reason) {
       const ts = nowIso();
       const runResult = db

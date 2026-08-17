@@ -15,6 +15,11 @@ function mockUi(): UiTools & { calls: string[] } {
     async assert(params) {
       calls.push(`assert:${params.instruction}`);
     },
+    async assertDom(params) {
+      calls.push(
+        `assertDom:${(params.mustShow ?? []).join("+")}/${(params.mustHide ?? []).join("-")}`,
+      );
+    },
     async query(params) {
       calls.push(`query:${params.name}`);
       return "v1";
@@ -56,6 +61,12 @@ steps:
   - scroll:
       target: "弹窗表单"
       direction: down
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 项目
+      mustHide:
+        - 化合物
 `,
     });
     expect(result.passed).toBe(true);
@@ -64,6 +75,7 @@ steps:
       "assert:B",
       "wait:1",
       "scroll:弹窗表单:down",
+      "assertDom:项目/化合物",
     ]);
   });
 

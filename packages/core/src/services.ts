@@ -1422,6 +1422,8 @@ function stepTypeLabelZh(stepType: string): string {
       return "输入";
     case "assert":
       return "断言";
+    case "assertDom":
+      return "DOM断言";
     case "query":
       return "查询";
     case "wait":

@@ -1,4 +1,5 @@
 import type {
+  AssertDomParams,
   AssertParams,
   InputParams,
   QueryParams,
@@ -24,6 +25,12 @@ export class NoopUiDriver implements UiDriver {
 
   async assert(params: AssertParams): Promise<void> {
     this.log.push(`assert:${params.instruction}`);
+  }
+
+  async assertDom(params: AssertDomParams): Promise<void> {
+    this.log.push(
+      `assertDom:${params.scope ?? ""}:show=${(params.mustShow ?? []).join(",")}:hide=${(params.mustHide ?? []).join(",")}`,
+    );
   }
 
   async query(params: QueryParams): Promise<string | null> {

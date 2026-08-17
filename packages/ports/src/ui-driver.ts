@@ -7,6 +7,14 @@ export interface AssertParams {
   instruction: string;
 }
 
+/** DOM form-label visibility (viewport-independent). */
+export interface AssertDomParams {
+  /** Scope hint: dialog title keywords, e.g. 生成任务 */
+  scope?: string;
+  mustShow?: string[];
+  mustHide?: string[];
+}
+
 export interface QueryParams {
   name: string;
   prompt: string;
@@ -37,6 +45,7 @@ export interface UiDriver {
   act(instruction: string): Promise<void>;
   input(params: InputParams): Promise<void>;
   assert(params: AssertParams): Promise<void>;
+  assertDom(params: AssertDomParams): Promise<void>;
   query(params: QueryParams): Promise<string | null>;
   wait(params: WaitParams): Promise<void>;
   scroll(params: ScrollParams): Promise<void>;

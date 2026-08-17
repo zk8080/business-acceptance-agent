@@ -53,4 +53,22 @@ steps:
     if (!result.ok) return;
     expect(stepTypeOf(result.data.steps[1]!)).toBe("scroll");
   });
+
+  it("parses assertDom step", () => {
+    const result = parseCaseYaml(`
+id: with-dom
+name: DOM 显隐
+steps:
+  - act: 打开弹窗
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 项目
+      mustHide:
+        - 化合物
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(stepTypeOf(result.data.steps[1]!)).toBe("assertDom");
+  });
 });

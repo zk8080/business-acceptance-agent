@@ -45,6 +45,10 @@ async function runStep(ui: UiTools, step: CaseStep): Promise<string | null> {
     await ui.assert({ instruction: step.assert });
     return null;
   }
+  if ("assertDom" in step) {
+    await ui.assertDom(step.assertDom);
+    return null;
+  }
   if ("query" in step) {
     try {
       return await ui.query(step.query);

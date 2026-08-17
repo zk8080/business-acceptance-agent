@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright-core";
 import type {
+  AssertDomParams,
   AssertParams,
   InputParams,
   QueryParams,
@@ -12,6 +13,7 @@ import type {
 import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
+import { runAssertDom } from "./dom-assert.js";
 
 export interface MidsceneUiDriverOptions {
   /** Active page from CdpAttachProvider after session_ready */
@@ -26,6 +28,27 @@ export interface MidsceneUiDriverOptions {
   reportFileName?: string;
   /** Suppress Midscene console report spam (default true → autoPrintReportMsg false). */
   quiet?: boolean;
+  /**
+   * Max Midscene aiAct replan cycles (default 40, or MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT).
+   * Complex dropdown/dialog acts may need higher values.
+   */
+  replanningCycleLimit?: number;
+}
+
+const DEFAULT_REPLANNING_CYCLE_LIMIT = 40;
+
+function resolveReplanningCycleLimit(
+  explicit?: number,
+): number {
+  if (typeof explicit === "number" && explicit > 0) return Math.floor(explicit);
+  const fromEnv =
+    process.env.MIDSCENE_REPLANNING_CYCLE_LIMIT ||
+    process.env.BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT;
+  if (fromEnv) {
+    const n = Number(fromEnv);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return DEFAULT_REPLANNING_CYCLE_LIMIT;
 }
 
 /**
@@ -50,7 +73,20 @@ export class MidsceneUiDriver implements UiDriver {
 
   async act(instruction: string): Promise<void> {
     const agent = await this.ensureAgent();
-    await agent.aiAct(instruction);
+    try {
+      await agent.aiAct(instruction);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/replann|replanningCycleLimit|REPLANNING_CYCLE_LIMIT/i.test(message)) {
+        throw new Error(
+          `${message}\n` +
+            `提示：单步 act 过复杂或控件难定位时会反复重规划。可 (1) 把 act 拆成更短的单动作；` +
+            `(2) 提高 MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT（当前默认 ${DEFAULT_REPLANNING_CYCLE_LIMIT}）。\n` +
+            `失败步骤文案：${instruction.slice(0, 200)}`,
+        );
+      }
+      throw err;
+    }
   }
 
   async input(params: InputParams): Promise<void> {
@@ -69,6 +105,11 @@ export class MidsceneUiDriver implements UiDriver {
   async assert(params: AssertParams): Promise<void> {
     const agent = await this.ensureAgent();
     await agent.aiAssert(params.instruction);
+  }
+
+  async assertDom(params: AssertDomParams): Promise<void> {
+    const page = this.requirePage();
+    await runAssertDom(page, params);
   }
 
   async query(params: QueryParams): Promise<string | null> {
@@ -164,12 +205,21 @@ export class MidsceneUiDriver implements UiDriver {
       this.options.reportFileName ??
       `baa-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 
+    const replanningCycleLimit = resolveReplanningCycleLimit(
+      this.options.replanningCycleLimit,
+    );
+    // Also set env for Midscene internal fallbacks
+    if (!process.env.MIDSCENE_REPLANNING_CYCLE_LIMIT) {
+      process.env.MIDSCENE_REPLANNING_CYCLE_LIMIT = String(replanningCycleLimit);
+    }
+
     // PlaywrightAgent types Page from 'playwright'; CDP page from playwright-core is runtime-compatible.
     this.agent = new PlaywrightAgent(page as never, {
       modelConfig: midsceneModelConfigBag(this.options.model),
       generateReport: true,
       reportFileName: reportName,
       autoPrintReportMsg: this.options.quiet === false,
+      replanningCycleLimit,
     });
 
     return this.agent;

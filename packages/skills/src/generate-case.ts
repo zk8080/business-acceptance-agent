@@ -3,9 +3,16 @@ import {
   formToCaseYaml,
   formToYamlString,
   importPlainTestCase,
+  expandDropdownVerifySteps,
+  looksLikeScrollAction,
+  parseScrollHint,
+  promoteScrollSteps,
+  scrollStepFromText,
   suggestSlug,
   type CaseFormModel,
   type CaseFormStep,
+  type ScrollDirection,
+  type ScrollType,
 } from "@baa/schema";
 
 export interface LlmComplete {
@@ -60,19 +67,139 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
   "name": "用例中文标题",
   "preconditions": ["前置条件字符串，..."],
   "steps": [
-    { "action": "页面上要做的操作（大白话）", "expected": "期望看到的结果，可空字符串" }
+    { "kind": "step", "action": "页面上要做的操作（大白话）", "expected": "期望看到的结果，可空字符串" },
+    {
+      "kind": "scroll",
+      "target": "滚动容器，如 弹窗表单区域（可空字符串=整页）",
+      "direction": "down|up|left|right",
+      "scrollType": "singleAction|scrollToBottom|scrollToTop|scrollToRight|scrollToLeft",
+      "distance": null,
+      "until": "滚到可见的目标描述，可空"
+    }
   ]
 }
 
 规则：
 1. 权限、账号、数据准备、环境状态 → preconditions，不要写成点击类 steps。
-2. 用户点击/输入/打开/查看等操作 → steps[].action。
+2. 用户点击/输入/打开/查看等操作 → kind=step，填 action / expected。
 3. 期望界面结果 → steps[].expected；没有期望用 ""。
-4. 不要编造原文没有的业务期望。
-5. 始终包含 preconditions 中的 "session.ready"（若缺失请补上）。
-6. steps 至少 1 条可执行操作或期望。
-7. id 不要用空格；可用拼音或 case-时间戳风格。
-8. 只输出一个 JSON 对象。`;
+4. **滚动 / 下滑 / 上滑 / 滚到某字段可见** → 必须用 kind=scroll，不要只写成 action 里的「滚动…」。
+   - 弹窗、抽屉、表单内滚动：target 写容器（如「弹窗」「弹窗表单区域」）。
+   - direction 默认 down；滚到底用 scrollType=scrollToBottom。
+   - 「直到 xxx 可见」写入 until，不要塞进普通 expected-only 步。
+5. **验证下拉字典 / 选值**（期望含「字典」「下拉」「筛选」「选中」等）时：
+   - **打开下拉与选值合并为一步 act**，不要单独写「只展开不选」；
+   - **禁止用 A/B/C/P 等占位字母当真实选项名**（模型会按字面去对截图）。应写「任意一个可见的试验编号」「与刚才不同的另一个选项」；若业务有固定编号再写真实值（如 CES02）；
+   - expected 写「已有选中值（非空）」或「选中值已改变」，不要写「已选中试验编号 A」；
+   - 若要验证「切换项目后中心字典刷新」：选一项目并选中心 → 改选另一项目 → 再选中心。
+6. 不要编造原文没有的业务期望。
+7. 始终包含 preconditions 中的 "session.ready"（若缺失请补上）。
+8. steps 至少 1 条可执行操作、滚动或期望。
+9. id 不要用空格；可用拼音或 case-时间戳风格。
+10. 只输出一个 JSON 对象。`;
+
+function asDirection(v: unknown): ScrollDirection | undefined {
+  if (v === "up" || v === "down" || v === "left" || v === "right") return v;
+  if (typeof v === "string") {
+    const t = v.trim().toLowerCase();
+    if (t === "up" || t === "向上" || t === "上") return "up";
+    if (t === "down" || t === "向下" || t === "下") return "down";
+    if (t === "left" || t === "向左" || t === "左") return "left";
+    if (t === "right" || t === "向右" || t === "右") return "right";
+  }
+  return undefined;
+}
+
+function asScrollType(v: unknown): ScrollType | undefined {
+  const allowed: ScrollType[] = [
+    "singleAction",
+    "scrollToBottom",
+    "scrollToTop",
+    "scrollToRight",
+    "scrollToLeft",
+  ];
+  if (typeof v === "string" && (allowed as string[]).includes(v)) {
+    return v as ScrollType;
+  }
+  return undefined;
+}
+
+function coerceScrollStep(row: Record<string, unknown>): CaseFormStep | null {
+  const kind = typeof row.kind === "string" ? row.kind.trim().toLowerCase() : "";
+  const nested =
+    row.scroll && typeof row.scroll === "object" && !Array.isArray(row.scroll)
+      ? (row.scroll as Record<string, unknown>)
+      : null;
+
+  const explicitScroll =
+    kind === "scroll" ||
+    nested != null ||
+    row.target != null ||
+    row.direction != null ||
+    row.scrollType != null ||
+    row.until != null;
+
+  const actionText =
+    (typeof row.action === "string" && row.action) ||
+    (typeof row.act === "string" && row.act) ||
+    (typeof row.step === "string" && row.step) ||
+    "";
+  const expectedText =
+    (typeof row.expected === "string" && row.expected) ||
+    (typeof row.assert === "string" && row.assert) ||
+    "";
+
+  if (explicitScroll || looksLikeScrollAction(actionText)) {
+    const fromText = parseScrollHint(actionText, expectedText || undefined);
+    const target =
+      (typeof row.target === "string" && row.target.trim()) ||
+      (typeof nested?.target === "string" && nested.target.trim()) ||
+      fromText?.scrollTarget ||
+      "";
+    const direction =
+      asDirection(row.direction) ||
+      asDirection(nested?.direction) ||
+      fromText?.scrollDirection ||
+      "down";
+    const scrollType =
+      asScrollType(row.scrollType) ||
+      asScrollType(nested?.scrollType) ||
+      fromText?.scrollType ||
+      "singleAction";
+    let distance: number | "" = fromText?.scrollDistance ?? "";
+    const dRaw = row.distance ?? nested?.distance;
+    if (typeof dRaw === "number" && dRaw > 0) distance = dRaw;
+    else if (typeof dRaw === "string" && dRaw.trim() && Number(dRaw) > 0) {
+      distance = Number(dRaw);
+    }
+    const until =
+      (typeof row.until === "string" && row.until.trim()) ||
+      (typeof nested?.until === "string" && nested.until.trim()) ||
+      fromText?.scrollUntil ||
+      "";
+
+    // Only accept as scroll if kind says so, or text looks like scroll
+    if (explicitScroll || fromText) {
+      return {
+        key: newKey(),
+        kind: "scroll",
+        action: "",
+        expected: "",
+        scrollTarget: target,
+        scrollDirection: direction,
+        scrollType,
+        scrollDistance: distance,
+        scrollUntil: until,
+      };
+    }
+  }
+
+  // Free-text only path
+  if (actionText && looksLikeScrollAction(actionText)) {
+    return scrollStepFromText(actionText, expectedText || undefined);
+  }
+  return null;
+}
 
 function coerceForm(
   raw: unknown,
@@ -106,6 +233,13 @@ function coerceForm(
     for (const s of obj.steps) {
       if (!s || typeof s !== "object") continue;
       const row = s as Record<string, unknown>;
+
+      const scrollStep = coerceScrollStep(row);
+      if (scrollStep) {
+        steps.push(scrollStep);
+        continue;
+      }
+
       // support both form shape and act/assert shape
       let action = "";
       let expected = "";
@@ -114,7 +248,12 @@ function coerceForm(
       if (typeof row.act === "string") action = row.act;
       if (typeof row.assert === "string") expected = row.assert;
       if (!action.trim() && !expected.trim()) continue;
-      steps.push({ key: newKey(), action: action.trim(), expected: expected.trim() });
+      steps.push({
+        key: newKey(),
+        kind: "step",
+        action: action.trim(),
+        expected: expected.trim(),
+      });
     }
   }
 
@@ -123,6 +262,10 @@ function coerceForm(
   }
 
   const form = emptyCaseForm({ name, slug, preconditions, steps });
+  // 二次：把仍写成 action 的滚动句提升为 scroll
+  promoteScrollSteps(form);
+  // 三次：字典/下拉断言强制「先展开再断言」
+  expandDropdownVerifySteps(form);
   // ensure convertible
   formToCaseYaml(form);
   return form;

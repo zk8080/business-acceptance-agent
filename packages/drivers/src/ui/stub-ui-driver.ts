@@ -1,4 +1,5 @@
 import type {
+  AssertDomParams,
   AssertParams,
   InputParams,
   QueryParams,
@@ -20,6 +21,10 @@ export class StubUiDriver implements UiDriver {
   }
 
   async assert(_params: AssertParams): Promise<void> {
+    throw new Error("UiDriver not implemented: Midscene wiring pending");
+  }
+
+  async assertDom(_params: AssertDomParams): Promise<void> {
     throw new Error("UiDriver not implemented: Midscene wiring pending");
   }
 

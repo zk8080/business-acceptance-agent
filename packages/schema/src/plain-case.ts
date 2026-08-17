@@ -82,12 +82,348 @@ export function looksLikePrecondition(action: string): boolean {
   const t = action.trim();
   if (!t) return false;
   // 常见前置语义：权限、存在、状态、无录音… 且不以点击/输入等操作动词开头
+  // 注意：纯滚动句由 looksLikeScrollAction 优先处理，不进前置
   const actionVerb =
     /^(点击|点开|打开|进入|选择|输入|填写|提交|保存|切换|滚动|查看|确认|关闭|删除|新建|搜索)/;
   if (actionVerb.test(t)) return false;
+  if (looksLikeScrollAction(t)) return false;
   return /(权限|存在|具备|已登录|未接通|无录音|无报告|前置|准备|账号|状态为)/.test(
     t,
   );
+}
+
+/** Whether natural-language step is primarily a scroll / swipe. */
+export function looksLikeScrollAction(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  // 排除「滚动条存在」等非操作
+  if (/^(存在|具备|有).*(滚动|滑动)/.test(t)) return false;
+  return /(滚动|下滑|上滑|左滑|右滑|滚到|滚至|滑动|scroll\b)/i.test(t);
+}
+
+export interface ParsedScrollHint {
+  scrollTarget: string;
+  scrollDirection: ScrollDirection;
+  scrollType: ScrollType;
+  scrollDistance: number | "";
+  scrollUntil: string;
+}
+
+/**
+ * Extract structured scroll fields from Chinese / mixed step text.
+ * Returns null if text is not a scroll instruction.
+ */
+export function parseScrollHint(
+  text: string,
+  expectedHint?: string,
+): ParsedScrollHint | null {
+  const t = text.trim();
+  if (!looksLikeScrollAction(t)) return null;
+
+  let scrollDirection: ScrollDirection = "down";
+  if (/(向左|左滑|往左|scroll\s*left)/i.test(t)) scrollDirection = "left";
+  else if (/(向右|右滑|往右|scroll\s*right)/i.test(t)) scrollDirection = "right";
+  else if (/(向上|上滑|往上|滚到顶|滚至顶|顶部|scroll\s*up|scrollToTop)/i.test(t)) {
+    scrollDirection = "up";
+  } else if (
+    /(向下|下滑|往下|滚到底|滚至底|底部|scroll\s*down|scrollToBottom)/i.test(t)
+  ) {
+    scrollDirection = "down";
+  }
+
+  let scrollType: ScrollType = "singleAction";
+  if (/(滚到底|滚至底|滑到底|最底部|scrollToBottom)/i.test(t)) {
+    scrollType = "scrollToBottom";
+  } else if (/(滚到顶|滚至顶|滑到顶|最顶部|scrollToTop)/i.test(t)) {
+    scrollType = "scrollToTop";
+  } else if (/(滚到最右|scrollToRight)/i.test(t)) {
+    scrollType = "scrollToRight";
+  } else if (/(滚到最左|scrollToLeft)/i.test(t)) {
+    scrollType = "scrollToLeft";
+  }
+
+  let scrollTarget = "";
+  const quotedIn = t.match(
+    /在[「""']([^」""']+)[」""'](?:中|内|里|区域)?/,
+  );
+  const plainIn = t.match(
+    /在\s*([^\s，,。；;]{2,24}?)(?:中|内|里)(?:\s|，|,|。|$|向下|向上|滚动|滑动|下滑|上滑)/,
+  );
+  if (quotedIn?.[1]) scrollTarget = quotedIn[1].trim();
+  else if (plainIn?.[1]) scrollTarget = plainIn[1].trim();
+  else {
+    const container = t.match(
+      /(弹窗(?:内容|表单)?(?:区域)?|对话框(?:内容)?|抽屉(?:内容)?|表单区域|表单|列表区域|列表|侧栏|面板)/,
+    );
+    if (container?.[1]) scrollTarget = container[1];
+  }
+
+  let scrollUntil = "";
+  const untilQuoted = t.match(
+    /直到[「""']([^」""']+)[」""'](?:可见|出现|显示)?/,
+  );
+  const untilPlain = t.match(
+    /直到\s*(.+?)(?:可见|出现|显示)\s*$/,
+  );
+  const rollTo = t.match(
+    /滚到[「""']?(.+?)[」""']?\s*(?:可见|出现|显示)/,
+  );
+  if (untilQuoted?.[1]) scrollUntil = untilQuoted[1].trim();
+  else if (untilPlain?.[1]) scrollUntil = untilPlain[1].trim();
+  else if (rollTo?.[1]) scrollUntil = rollTo[1].trim();
+
+  const exp = (expectedHint ?? "").trim();
+  if (!scrollUntil && exp) {
+    // 期望「xxx 可见」→ until
+    const expVis = exp.match(/^(.+?)(?:可见|出现|显示)$/);
+    if (expVis?.[1]) scrollUntil = expVis[1].trim();
+    else if (/(可见|出现|显示)/.test(exp) || exp.length <= 40) {
+      scrollUntil = exp.replace(/(可见|出现|显示)/g, "").trim() || exp;
+    }
+  }
+
+  let scrollDistance: number | "" = "";
+  const dist = t.match(/(\d{2,4})\s*(?:px|像素|像素点)?/);
+  if (dist?.[1]) {
+    const n = Number(dist[1]);
+    if (n >= 50 && n <= 5000) scrollDistance = n;
+  }
+
+  return {
+    scrollTarget,
+    scrollDirection,
+    scrollType,
+    scrollDistance,
+    scrollUntil,
+  };
+}
+
+/** Build a form scroll step from free text (+ optional expected). */
+export function scrollStepFromText(
+  text: string,
+  expectedHint?: string,
+): CaseFormStep | null {
+  const hint = parseScrollHint(text, expectedHint);
+  if (!hint) return null;
+  return {
+    key: newKey(),
+    kind: "scroll",
+    action: "",
+    expected: "",
+    scrollTarget: hint.scrollTarget,
+    scrollDirection: hint.scrollDirection,
+    scrollType: hint.scrollType,
+    scrollDistance: hint.scrollDistance,
+    scrollUntil: hint.scrollUntil,
+  };
+}
+
+/** Expected text that needs an open dropdown to be verifiable on screen. */
+export function looksLikeDropdownAssert(expected: string): boolean {
+  const t = expected.trim();
+  if (!t) return false;
+  return /(字典|下拉选项|下拉为|下拉列表|模糊筛选|选项.*刷新|下拉.*刷新|字典.*刷新|可多选|已选项)/.test(
+    t,
+  );
+}
+
+/**
+ * Guess dropdown field label from action / expected.
+ * Prefers quoted names near 下拉/展开.
+ */
+export function extractDropdownFieldName(
+  action: string,
+  expected: string,
+): string {
+  const a = action.trim();
+  const e = expected.trim();
+  const patterns = [
+    /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*下拉/,
+    /展开\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/,
+    /展开\s*([^\s，,；;。]{1,40}?)\s*下拉/,
+    /点击\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:的)?下拉/,
+  ];
+  for (const re of patterns) {
+    const m = a.match(re);
+    if (m?.[1]) return m[1].trim();
+  }
+  const fromExp =
+    e.match(/[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:下拉|字典|选项)/) ||
+    e.match(/([^\s，,；;。]{1,20})字典/);
+  if (fromExp?.[1]) {
+    let name = fromExp[1].trim();
+    // 「中心字典」→ 优先用 action 里的完整字段名
+    if (name === "中心" && /生成任务的中心/.test(a)) return "生成任务的中心";
+    if (name === "项目" && /「项目」|项目下拉/.test(a)) return "项目";
+    if (name.endsWith("字典")) name = name.replace(/字典$/, "");
+    return name;
+  }
+  if (/生成任务的中心/.test(a)) return "生成任务的中心";
+  if (/化合物/.test(a) && /下拉|字典/.test(a + e)) return "化合物";
+  if (/项目/.test(a) && /下拉|字典/.test(a + e)) return "项目";
+  return "目标";
+}
+
+/**
+ * Expand "verify dictionary/dropdown" pairs into:
+ * open dropdown → assert options (visible) [→ switch → open again → assert refresh].
+ * Vision asserts only work when the dropdown panel is on screen.
+ */
+export function expandDropdownVerifySteps(
+  form: CaseFormModel,
+  warnings?: string[],
+): void {
+  const next: CaseFormStep[] = [];
+
+  for (const s of form.steps) {
+    if (s.kind === "scroll") {
+      next.push(s);
+      continue;
+    }
+    const action = (s.action ?? "").trim();
+    const expected = (s.expected ?? "").trim();
+    if (!looksLikeDropdownAssert(expected)) {
+      next.push({ ...s, kind: s.kind ?? "step" });
+      continue;
+    }
+
+    const field = extractDropdownFieldName(action, expected);
+    const dualSwitch =
+      /再(改选|选择|选|切换)|切换项目|改选另一|换一个项目|切换为另一/.test(
+        action,
+      ) || /切换.*后.*刷新|刷新/.test(expected);
+
+    if (dualSwitch) {
+      // open+select in one act for first value; switch project; open+select again
+      let prep = action
+        .replace(/，?\s*再改选另一项目\s*[BbＢ]?/g, "")
+        .replace(/，?\s*再(改选|选择|切换).*$/g, "")
+        .replace(/，?\s*展开[^，。]*/g, "")
+        .trim();
+      if (!prep) prep = "类型选「按项目」";
+
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: prep,
+        expected: "",
+      });
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: selectInDropdownAct(field, "选择当前项目下的一个可选值"),
+        expected: `「${field}」已选中一个值（打开下拉并完成选择）`,
+      });
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: `将「项目」改选为另一个不同的项目`,
+        expected: "项目已切换为另一项目",
+      });
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: selectInDropdownAct(field, "选择新项目下的一个可选值"),
+        expected:
+          expected.includes("刷新")
+            ? `「${field}」已能选中新项目下的值（字典已随项目刷新）`
+            : expected,
+      });
+      warnings?.push(
+        `已将「${field}」字典校验合并为：打开并选值 → 切换项目 → 再打开并选值`,
+      );
+      continue;
+    }
+
+    // Single-phase: merge open + select (or filter+select) into one act
+    let prep = action
+      .replace(/，?\s*展开[^，。]*/g, "")
+      .replace(/，?\s*打开下拉[^，。]*/g, "")
+      .trim();
+    const selectHint =
+      /多选|多个/.test(action + expected)
+        ? "搜索并选择多个选项"
+        : /筛选|关键字|模糊/.test(action + expected)
+          ? "输入关键字筛选并选择一个选项"
+          : "打开并选择一个选项";
+
+    if (prep && !/下拉|选择框|选中|选择/.test(prep)) {
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: prep,
+        expected: "",
+      });
+    }
+
+    next.push({
+      key: newKey(),
+      kind: "step",
+      action: selectInDropdownAct(field, selectHint),
+      expected:
+        expected ||
+        `「${field}」已成功选中值（打开下拉并完成选择）`,
+    });
+    warnings?.push(
+      `已将「${field}」下拉校验合并为单步：打开并选值`,
+    );
+  }
+
+  form.steps = next;
+}
+
+/**
+ * One act: open the select and pick a value (Ant Design / Element friendly).
+ * Avoid separate "only open" acts that replan forever.
+ */
+function selectInDropdownAct(field: string, how: string): string {
+  return (
+    `在弹窗中操作「${field}」选择框：点击选择区域或下拉箭头打开选项，然后${how}` +
+    `（点选择框不要只点左侧标签）`
+  );
+}
+
+/** Convert plain action/expected rows that describe scrolling into kind=scroll. */
+export function promoteScrollSteps(
+  form: CaseFormModel,
+  warnings?: string[],
+): void {
+  const next: CaseFormStep[] = [];
+  for (const s of form.steps) {
+    if (s.kind === "scroll") {
+      next.push(s);
+      continue;
+    }
+    const action = (s.action ?? "").trim();
+    const expected = (s.expected ?? "").trim();
+    if (!action) {
+      next.push({ ...s, kind: s.kind ?? "step" });
+      continue;
+    }
+    const scroll = scrollStepFromText(
+      action,
+      isEmptyExpected(expected) ? undefined : expected,
+    );
+    if (!scroll) {
+      next.push({ ...s, kind: s.kind ?? "step" });
+      continue;
+    }
+    next.push(scroll);
+    warnings?.push(`「${action.slice(0, 28)}」已识别为滚动步骤（scroll）`);
+    if (
+      !isEmptyExpected(expected) &&
+      !/(可见|出现|显示)/.test(expected) &&
+      expected !== scroll.scrollUntil
+    ) {
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: "",
+        expected,
+      });
+    }
+  }
+  form.steps = next;
 }
 
 /**
@@ -129,6 +465,28 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
 
     const action = row.action.trim();
     const expected = row.expected.trim();
+    // Round-trip assertDom encoded as form step
+    if (/^DOM断言/i.test(action) || action.toLowerCase().startsWith("assertdom")) {
+      const scopeMatch = action.match(/scope\s*=\s*([^\s；;]+)/i);
+      const showMatch = expected.match(/应显示[：:]\s*([^；;]+)/);
+      const hideMatch = expected.match(/应隐藏[：:]\s*([^；;]+)/);
+      const mustShow = showMatch?.[1]
+        ? showMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
+        : [];
+      const mustHide = hideMatch?.[1]
+        ? hideMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
+        : [];
+      if (mustShow.length || mustHide.length) {
+        steps.push({
+          assertDom: {
+            ...(scopeMatch?.[1] ? { scope: scopeMatch[1] } : {}),
+            ...(mustShow.length ? { mustShow } : {}),
+            ...(mustHide.length ? { mustHide } : {}),
+          },
+        });
+        continue;
+      }
+    }
     const emptyExp = isEmptyExpected(expected);
 
     if (!action && emptyExp) continue;
@@ -203,6 +561,24 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
           expected: step.assert,
         });
       }
+      continue;
+    }
+    if ("assertDom" in step) {
+      flushActOnly();
+      const show = (step.assertDom.mustShow ?? []).join("、");
+      const hide = (step.assertDom.mustHide ?? []).join("、");
+      const scope = step.assertDom.scope ?? "弹窗";
+      steps.push({
+        key: newKey(),
+        kind: "step",
+        action: `DOM断言 scope=${scope}`,
+        expected: [
+          show ? `应显示：${show}` : "",
+          hide ? `应隐藏：${hide}` : "",
+        ]
+          .filter(Boolean)
+          .join("；"),
+      });
       continue;
     }
     if ("input" in step) {
@@ -332,8 +708,34 @@ export function importPlainTestCase(
         continue;
       }
 
+      const scrollStep = scrollStepFromText(
+        action,
+        isEmptyExpected(expected) ? undefined : expected,
+      );
+      if (scrollStep) {
+        form.steps.push(scrollStep);
+        warnings.push(
+          `「${action.slice(0, 28)}」已识别为滚动步骤（scroll）`,
+        );
+        // 期望若是业务断言（不像「可见」），在滚动后再加 assert
+        if (
+          !isEmptyExpected(expected) &&
+          !/(可见|出现|显示)/.test(expected) &&
+          expected.trim() !== scrollStep.scrollUntil
+        ) {
+          form.steps.push({
+            key: newKey(),
+            kind: "step",
+            action: "",
+            expected: expected.trim(),
+          });
+        }
+        continue;
+      }
+
       form.steps.push({
         key: newKey(),
+        kind: "step",
         action,
         expected: isEmptyExpected(expected) ? "" : expected,
       });
@@ -366,10 +768,17 @@ export function importPlainTestCase(
         .replace(/^[-*]\s*/, "")
         .replace(/^(步骤|操作)[:：]\s*/, "");
       if (stepLine) {
-        current = { key: newKey(), action: stepLine, expected: "" };
+        current = {
+          key: newKey(),
+          kind: "step",
+          action: stepLine,
+          expected: "",
+        };
         form.steps.push(current);
       }
     }
+    // line 模式：按 action 文案二次提升为 scroll
+    promoteScrollSteps(form, warnings);
   }
 
   if (form.preconditions.length === 0) {
@@ -377,6 +786,9 @@ export function importPlainTestCase(
   } else if (!form.preconditions.some((p) => p.includes("session.ready"))) {
     form.preconditions.unshift("session.ready");
   }
+
+  // 字典/下拉类期望：强制「先展开再断言」，否则视觉截图看不到选项
+  expandDropdownVerifySteps(form, warnings);
 
   if (form.steps.length === 0) {
     // whole text as one precondition + one freeform act? better error

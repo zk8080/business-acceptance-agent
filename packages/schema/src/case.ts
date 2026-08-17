@@ -22,6 +22,26 @@ const AssertStepSchema = z.object({
   assert: z.string().min(1),
 });
 
+/**
+ * DOM visibility assert — not limited to viewport screenshot.
+ * Labels matched exactly (after normalize); 「项目」≠「生成任务的项目」.
+ */
+const AssertDomStepSchema = z.object({
+  assertDom: z
+    .object({
+      /** Dialog / panel hint, e.g. 生成任务 */
+      scope: z.string().min(1).optional(),
+      mustShow: z.array(z.string().min(1)).optional(),
+      mustHide: z.array(z.string().min(1)).optional(),
+    })
+    .refine(
+      (v) =>
+        (v.mustShow && v.mustShow.length > 0) ||
+        (v.mustHide && v.mustHide.length > 0),
+      { message: "assertDom 需要 mustShow 或 mustHide 至少一个非空" },
+    ),
+});
+
 const QueryStepSchema = z.object({
   query: z.object({
     name: z.string().min(1),
@@ -69,6 +89,7 @@ export const CaseStepSchema = z.union([
   ActStepSchema,
   InputStepSchema,
   AssertStepSchema,
+  AssertDomStepSchema,
   QueryStepSchema,
   WaitStepSchema,
   ScrollStepSchema,

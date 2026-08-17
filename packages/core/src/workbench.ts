@@ -390,45 +390,20 @@ export async function buildWorkbench(
       Array.isArray(parsedSummary.cases) &&
       parsedSummary.cases.length > 0
     ) {
-      fromSummary = [];
-      for (const c of parsedSummary.cases) {
-        let payload: Record<string, unknown> | undefined;
-        if (c.status === "failed") {
-          const rc = runCases.find(
-            (row) =>
-              (c.caseId && row.caseId === c.caseId) ||
-              (c.caseSlug && row.caseSlug === c.caseSlug),
-          );
-          if (rc) {
-            const steps = await deps.runs.listRunSteps(rc.id);
-            const failedStep = steps.find((s) => s.status === "failed");
-            if (failedStep?.stepPayloadJson) {
-              try {
-                payload = JSON.parse(failedStep.stepPayloadJson) as Record<
-                  string,
-                  unknown
-                >;
-              } catch {
-                payload = undefined;
-              }
-            }
-          }
-        }
-        fromSummary.push({
-          caseId: c.caseId ?? null,
-          name: c.caseName ?? c.caseSlug ?? "case",
-          slug: c.caseSlug ?? "",
-          status: c.status ?? "pending",
-          durationMs: c.durationMs ?? null,
-          error: c.error ?? null,
-          reason: appendExecBackendHint(c.reason ?? null, payload),
-          reportUrl:
-            c.reportUrl ??
-            (hasReport ? `/api/runs/${run.id}/report` : null),
-          evidenceUrl:
-            c.evidenceUrl ?? toEvidenceUrl(run.id, c.evidencePath ?? null),
-        });
-      }
+      // Keep stored summary.reason — do not listRunSteps on the 2.5s poll.
+      fromSummary = parsedSummary.cases.map((c) => ({
+        caseId: c.caseId ?? null,
+        name: c.caseName ?? c.caseSlug ?? "case",
+        slug: c.caseSlug ?? "",
+        status: c.status ?? "pending",
+        durationMs: c.durationMs ?? null,
+        error: c.error ?? null,
+        reason: c.reason ?? null,
+        reportUrl:
+          c.reportUrl ?? (hasReport ? `/api/runs/${run.id}/report` : null),
+        evidenceUrl:
+          c.evidenceUrl ?? toEvidenceUrl(run.id, c.evidencePath ?? null),
+      }));
     }
 
     if (fromSummary) {

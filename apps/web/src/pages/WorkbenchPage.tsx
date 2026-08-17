@@ -2,12 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BaaApiError } from "@baa/api-client";
 import { api } from "../api/client";
-
-type StepBackendCounts = {
-  playwright: number;
-  midscene: number;
-  playwright_then_midscene: number;
-};
+import { formatExecCounts, visualReport } from "../exec-display";
 
 type Workbench = Awaited<ReturnType<typeof api.getWorkbench>>;
 type WorkbenchCase = Workbench["cases"][number];
@@ -64,31 +59,21 @@ function Sparkline({ history }: { history?: string[] }) {
   );
 }
 
-function formatExecCounts(run: object): string | null {
-  const extra = run as {
-    vlCalls?: number;
-    stepBackendCounts?: StepBackendCounts;
-  };
-  const parts: string[] = [];
-  if (typeof extra.vlCalls === "number") parts.push(`VL ${extra.vlCalls}`);
-  const counts = extra.stepBackendCounts;
-  if (counts && typeof counts.playwright === "number") {
-    parts.push(`PW ${counts.playwright}`);
-  }
-  if (counts && typeof counts.playwright_then_midscene === "number") {
-    parts.push(`混合 ${counts.playwright_then_midscene}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
 function FailureCard({
   rc,
   runReportUrl,
+  vlCalls,
 }: {
   rc: LatestCase;
   runReportUrl?: string | null;
+  vlCalls?: number;
 }) {
-  const report = rc.reportUrl ?? runReportUrl;
+  const report = visualReport(
+    Boolean(rc.reportUrl ?? runReportUrl),
+    rc.reportUrl ?? runReportUrl ?? null,
+    vlCalls,
+    { missingLabel: "暂无报告" },
+  );
   const failed = rc.status === "failed";
   return (
     <article
@@ -121,14 +106,17 @@ function FailureCard({
             </p>
           </div>
           <footer className="fail-actions">
-            {report ? (
-              <a className="link-btn" href={report} target="_blank" rel="noreferrer">
+            {report.kind === "link" ? (
+              <a
+                className="link-btn"
+                href={report.href}
+                target="_blank"
+                rel="noreferrer"
+              >
                 打开报告
               </a>
             ) : (
-              <span className="link-btn disabled">
-                无视觉报告（本轮未调用 VL）
-              </span>
+              <span className="link-btn disabled">{report.text}</span>
             )}
             {rc.evidenceUrl ? (
               <a
@@ -537,11 +525,17 @@ export function WorkbenchPage() {
                   </span>
                   <span className="sep">·</span>
                   {formatMs(data.latestRun.durationMs)}
-                  {formatExecCounts(data.latestRun) ? (
+                  {formatExecCounts(
+                    data.latestRun.vlCalls,
+                    data.latestRun.stepBackendCounts,
+                  ) ? (
                     <>
                       <span className="sep">·</span>
                       <span className="wb-exec-counts">
-                        {formatExecCounts(data.latestRun)}
+                        {formatExecCounts(
+                          data.latestRun.vlCalls,
+                          data.latestRun.stepBackendCounts,
+                        )}
                       </span>
                     </>
                   ) : null}
@@ -550,20 +544,31 @@ export function WorkbenchPage() {
                 <p className="wb-round-sub">尚无运行记录</p>
               )}
             </div>
-            {data?.latestRun?.reportUrl ? (
-              <a
-                className="link-btn"
-                href={data.latestRun.reportUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                本轮报告
-              </a>
-            ) : data?.latestRun ? (
-              <span className="muted report-none">
-                无视觉报告（本轮未调用 VL）
-              </span>
-            ) : null}
+            {data?.latestRun
+              ? (() => {
+                  const report = visualReport(
+                    Boolean(data.latestRun.reportUrl),
+                    data.latestRun.reportUrl ?? null,
+                    data.latestRun.vlCalls,
+                    { missingLabel: "暂无报告" },
+                  );
+                  if (report.kind === "link") {
+                    return (
+                      <a
+                        className="link-btn"
+                        href={report.href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        本轮报告
+                      </a>
+                    );
+                  }
+                  return (
+                    <span className="muted report-none">{report.text}</span>
+                  );
+                })()
+              : null}
           </div>
 
           {data?.latestRun ? (
@@ -621,6 +626,7 @@ export function WorkbenchPage() {
                     key={`${rc.caseId ?? rc.slug}-${idx}`}
                     rc={rc}
                     runReportUrl={data.latestRun?.reportUrl}
+                    vlCalls={data.latestRun?.vlCalls}
                   />
                 ))}
               </div>

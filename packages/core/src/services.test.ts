@@ -295,6 +295,76 @@ describe("getRun exec projection", () => {
     expect(step.strategy).toBeUndefined();
     expect(detail.vlCalls).toBeUndefined();
     expect(detail.stepBackendCounts).toBeUndefined();
+    expect(detail.cases[0]!.reason ?? "").not.toContain("本步");
+  });
+
+  it("leaves reason without 本步 when payload has no _exec", async () => {
+    const svc = makeServices(memorySettings(), {
+      runs: memoryRuns({
+        run: {
+          summaryJson: JSON.stringify({
+            cases: [
+              {
+                caseId: "c1",
+                caseSlug: "demo",
+                caseName: "demo",
+                status: "failed",
+                reason: "步骤 1（滚动）失败：boom",
+              },
+            ],
+          }),
+        },
+        steps: [
+          {
+            id: "st1",
+            stepType: "scroll",
+            stepPayloadJson: JSON.stringify({
+              scroll: { until: "合同编号" },
+            }),
+          },
+        ],
+      }),
+    });
+    const detail = await svc.getRun("run1");
+    expect(detail.cases[0]!.reason).toBe("步骤 1（滚动）失败：boom");
+    expect(detail.cases[0]!.reason ?? "").not.toContain("本步");
+  });
+
+  it("appends reason suffix from _exec even when summary.reason lacks it", async () => {
+    const svc = makeServices(memorySettings(), {
+      runs: memoryRuns({
+        run: {
+          summaryJson: JSON.stringify({
+            cases: [
+              {
+                caseId: "c1",
+                caseSlug: "demo",
+                caseName: "demo",
+                status: "failed",
+                reason: "步骤 1（滚动）失败：boom",
+              },
+            ],
+          }),
+        },
+        steps: [
+          {
+            id: "st1",
+            stepType: "scroll",
+            stepPayloadJson: JSON.stringify({
+              scroll: { until: "合同编号" },
+              _exec: {
+                backend: "playwright",
+                modelCalls: 0,
+                strategy: "already-visible",
+              },
+            }),
+          },
+        ],
+      }),
+    });
+    const detail = await svc.getRun("run1");
+    expect(detail.cases[0]!.reason).toContain("步骤 1（滚动）失败：boom");
+    expect(detail.cases[0]!.reason).toContain("（本步 Playwright）");
   });
 
   it("projects _exec onto the step and does not invent midscene", async () => {

@@ -694,6 +694,33 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "quoted visible unique button with no label is playwright (skips empty getByLabel)",
+      async () => {
+        await withHtml(
+          `<!doctype html><button type="button">保存</button>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            const started = Date.now();
+            await ui.assert({ instruction: "「保存」可见" });
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "visible",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "wait.for quoted visible uses timeout when the node appears later",
       async () => {
         await withHtml(

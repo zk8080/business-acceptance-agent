@@ -203,6 +203,7 @@ async function waitVisible(
   locs: Locator[],
   timeoutMs: number,
 ): Promise<DomAttempt> {
+  let allEmpty = true;
   for (const loc of locs) {
     const vis = await visibleCount(loc);
     if (vis > 1) return "ambiguous";
@@ -213,10 +214,19 @@ async function waitVisible(
       });
       return "ok";
     }
-    // Unfiltered count 0 or 1: not-yet-visible / not-yet-mounted — wait here.
     const n = await loc.count();
-    if (n > 1) continue;
-    await loc.waitFor({ state: "visible", timeout: timeoutMs });
+    if (n !== 0) allEmpty = false;
+    // Hidden unique: wait on this locator. Empty first roles (getByLabel on a
+    // bare button) must continue — waiting there burns the full timeout.
+    if (n === 1) {
+      await loc.waitFor({ state: "visible", timeout: timeoutMs });
+      return "ok";
+    }
+  }
+  if (allEmpty) {
+    const last = locs[locs.length - 1];
+    if (!last) return "miss";
+    await last.waitFor({ state: "visible", timeout: timeoutMs });
     return "ok";
   }
   return "miss";

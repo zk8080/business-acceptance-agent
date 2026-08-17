@@ -692,5 +692,70 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
       },
       30_000,
     );
+
+    it(
+      "wait.for quoted visible uses timeout when the node appears later",
+      async () => {
+        await withHtml(
+          `<!doctype html><div id="host"></div>
+           <script>
+             setTimeout(() => {
+               document.getElementById("host").innerHTML =
+                 '<label for="cno">合同编号</label><input id="cno" />';
+             }, 200);
+           </script>`,
+          async (page) => {
+            const aiWaitFor = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiWaitFor }),
+            );
+            await ui.wait({ for: "「合同编号」可见" });
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "wait-visible",
+            });
+            expect(aiWaitFor).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "quoted hidden when already gone stays playwright (no VL)",
+      async () => {
+        await withHtml(
+          `<!doctype html><p>empty</p>`,
+          async (page) => {
+            const aiWaitFor = vi.fn(async () => undefined);
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiWaitFor, aiAssert }),
+            );
+            await ui.wait({ for: "「保存」消失" });
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "wait-hidden",
+            });
+            expect(aiWaitFor).not.toHaveBeenCalled();
+
+            await ui.assert({ instruction: "「保存」消失" });
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "hidden",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
   },
 );

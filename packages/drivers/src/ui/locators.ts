@@ -87,7 +87,7 @@ export function parseUrlSentence(text: string): UrlWait | null {
   return null;
 }
 
-/** Frozen §4.2: pw = try DOM; vl = no DOM attempt. */
+/** Whole-sentence quoted click → try DOM; anything else is VL. */
 export function routeAct(instruction: string): ActRoute {
   const t = instruction.trim();
   if (ACT_VETO_COMPOSE.test(t) || ACT_VETO_PLAN.test(t) || ACT_VETO_DROPDOWN.test(t)) {
@@ -107,7 +107,7 @@ export function routeAct(instruction: string): ActRoute {
   return { tryDom: true, ref };
 }
 
-/** Frozen §4.3: quoted visibility / URL only. Unquoted 合同编号可见 is VL. */
+/** Quoted visibility / URL only. Unquoted 合同编号可见 is VL. */
 export function routeAssert(instruction: string): AssertRoute {
   const t = instruction.trim();
   const url = parseUrlSentence(t);
@@ -174,22 +174,73 @@ export async function tryQuotedClick(page: Page, ref: string): Promise<DomAttemp
   return "ok";
 }
 
-export async function tryVisibilityWait(
-  page: Page,
-  ref: string,
-  state: "visible" | "hidden",
-  timeoutMs: number,
-): Promise<DomAttempt> {
-  const locs: Locator[] = [
+function visibilityLocators(page: Page, ref: string): Locator[] {
+  return [
     page.getByLabel(ref, { exact: true }),
     page.getByRole("textbox", { name: ref, exact: true }),
     page.getByRole("button", { name: ref, exact: true }),
     page.getByRole("heading", { name: ref, exact: true }),
     page.getByText(ref, { exact: true }),
   ];
-  const hit = await firstUnique(locs);
-  if (hit === "miss" || hit === "ambiguous") return hit;
-  await hit.waitFor({ state, timeout: timeoutMs });
+}
+
+/**
+ * Wait uses Playwright's timeout: do not require a currently-visible unique hit.
+ * visibleCount > 1 is still an immediate miss (no later roles).
+ */
+export async function tryVisibilityWait(
+  page: Page,
+  ref: string,
+  state: "visible" | "hidden",
+  timeoutMs: number,
+): Promise<DomAttempt> {
+  const locs = visibilityLocators(page, ref);
+  if (state === "hidden") return waitHidden(locs, timeoutMs);
+  return waitVisible(locs, timeoutMs);
+}
+
+async function waitVisible(
+  locs: Locator[],
+  timeoutMs: number,
+): Promise<DomAttempt> {
+  for (const loc of locs) {
+    const vis = await visibleCount(loc);
+    if (vis > 1) return "ambiguous";
+    if (vis === 1) {
+      await loc.filter({ visible: true }).waitFor({
+        state: "visible",
+        timeout: timeoutMs,
+      });
+      return "ok";
+    }
+    // Unfiltered count 0 or 1: not-yet-visible / not-yet-mounted — wait here.
+    const n = await loc.count();
+    if (n > 1) continue;
+    await loc.waitFor({ state: "visible", timeout: timeoutMs });
+    return "ok";
+  }
+  return "miss";
+}
+
+async function waitHidden(
+  locs: Locator[],
+  timeoutMs: number,
+): Promise<DomAttempt> {
+  for (const loc of locs) {
+    const vis = await visibleCount(loc);
+    if (vis > 1) return "ambiguous";
+    if (vis === 1) {
+      await loc.filter({ visible: true }).waitFor({
+        state: "hidden",
+        timeout: timeoutMs,
+      });
+      return "ok";
+    }
+  }
+  // Nothing uniquely visible now — already gone / detached satisfies hidden.
+  const first = locs[0];
+  if (!first) return "miss";
+  await first.waitFor({ state: "hidden", timeout: timeoutMs });
   return "ok";
 }
 

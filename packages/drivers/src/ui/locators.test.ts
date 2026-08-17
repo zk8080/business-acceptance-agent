@@ -89,7 +89,7 @@ describe("visibleCount", () => {
   });
 });
 
-/** §4.2 rows 1–19: pw = try DOM, vl = no DOM attempt. */
+/** Quoted-click corpus: tryDom = attempt DOM; otherwise VL with no DOM attempt. */
 const ACT_CORPUS: Array<{
   n: number;
   input: string;
@@ -117,7 +117,7 @@ const ACT_CORPUS: Array<{
   { n: 19, input: "点击「更多字段」", tryDom: true, ref: "更多字段" },
 ];
 
-describe("routeAct §4.2 corpus", () => {
+describe("routeAct quoted-click corpus", () => {
   it.each(ACT_CORPUS)("$n $input", ({ input, tryDom, ref }) => {
     const routed = routeAct(input);
     expect(routed.tryDom).toBe(tryDom);
@@ -126,7 +126,7 @@ describe("routeAct §4.2 corpus", () => {
     }
   });
 
-  it("rows 18–19 keep 显示/字段 (extractQuotedName, not VIS_SUFFIX)", () => {
+  it("quoted 显示/字段 stay intact (extractQuotedName, not VIS_SUFFIX)", () => {
     expect(routeAct("点击「显示」")).toEqual({ tryDom: true, ref: "显示" });
     expect(extractQuotedName("点击「显示」")).toBe("显示");
     expect(routeAct("点击「更多字段」")).toEqual({
@@ -137,7 +137,7 @@ describe("routeAct §4.2 corpus", () => {
   });
 });
 
-describe("routeAssert / routeWaitFor §4.3 corpus", () => {
+describe("routeAssert / routeWaitFor visibility and URL corpus", () => {
   it("quoted visibility is pw and strips 字段 via extractUntilRef", () => {
     expect(routeAssert("「合同编号」可见")).toEqual({
       tryDom: true,

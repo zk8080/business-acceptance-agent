@@ -72,9 +72,8 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
       "kind": "scroll",
       "target": "滚动容器，如 弹窗表单区域（可空字符串=整页）",
       "direction": "down|up|left|right",
-      "scrollType": "singleAction|scrollToBottom|scrollToTop|scrollToRight|scrollToLeft",
       "distance": null,
-      "until": "滚到可见的目标描述，可空"
+      "until": "要滚到可见的字段名或文案，如 合同编号"
     }
   ]
 }
@@ -83,10 +82,12 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
 1. 权限、账号、数据准备、环境状态 → preconditions，不要写成点击类 steps。
 2. 用户点击/输入/打开/查看等操作 → kind=step，填 action / expected。
 3. 期望界面结果 → steps[].expected；没有期望用 ""。
-4. **滚动 / 下滑 / 上滑 / 滚到某字段可见** → 必须用 kind=scroll，不要只写成 action 里的「滚动…」。
+4. **滚动 / 下滑 / 上滑 / 滚到某字段可见** → 必须用 kind=scroll + until，不要只写成 action 里的「滚动…」。
    - 弹窗、抽屉、表单内滚动：target 写容器（如「弹窗」「弹窗表单区域」）。
-   - direction 默认 down；滚到底用 scrollType=scrollToBottom。
-   - 「直到 xxx 可见」写入 until，不要塞进普通 expected-only 步。
+   - direction 默认 down。
+   - until 写字段名或可见文案（如「合同编号」），不必写「可见/字段」后缀。
+   - distance 恒为 null，不要猜像素。
+   - 不要输出 scrollType，除非用户明确要求滚到底/顶（scrollToBottom / scrollToTop）。
 5. **验证下拉字典 / 选值**（期望含「字典」「下拉」「筛选」「选中」等）时：
    - **打开下拉与选值合并为一步 act**，不要单独写「只展开不选」；
    - **禁止用 A/B/C/P 等占位字母当真实选项名**（模型会按字面去对截图）。应写「任意一个可见的试验编号」「与刚才不同的另一个选项」；若业务有固定编号再写真实值（如 CES02）；

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  caseYamlToForm,
   emptyCaseForm,
   expandDropdownVerifySteps,
   formToCaseYaml,
@@ -95,6 +96,144 @@ describe("scroll recognition", () => {
     expect(h!.scrollTarget).toContain("弹窗");
     expect(h!.scrollDirection).toBe("down");
     expect(h!.scrollUntil).toContain("合同编号");
+  });
+
+  it("parseScrollHint fills distance only for explicit px/像素", () => {
+    const bare = parseScrollHint(
+      "步骤 2 在弹窗向下滚动 400 直到合同编号可见",
+    );
+    expect(bare).not.toBeNull();
+    expect(bare!.scrollDistance).toBe("");
+    expect(bare!.scrollUntil).toContain("合同编号");
+
+    const px = parseScrollHint("在弹窗向下滚动 400px 直到合同编号可见");
+    expect(px!.scrollDistance).toBe(400);
+
+    const han = parseScrollHint("在弹窗向下滚动 400像素");
+    expect(han!.scrollDistance).toBe(400);
+
+    const tooSmall = parseScrollHint("在弹窗向下滚动 20px");
+    expect(tooSmall!.scrollDistance).toBe("");
+  });
+
+  it("formToCaseYaml omits default scrollType when until is set", () => {
+    const yaml = formToCaseYaml({
+      name: "t",
+      slug: "t-scroll",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "scroll",
+          action: "",
+          expected: "",
+          scrollTarget: "弹窗表单区域",
+          scrollDirection: "down",
+          scrollType: "singleAction",
+          scrollDistance: "",
+          scrollUntil: "合同编号",
+        },
+      ],
+    });
+    expect(yaml.steps).toEqual([
+      {
+        scroll: {
+          target: "弹窗表单区域",
+          direction: "down",
+          until: "合同编号",
+        },
+      },
+    ]);
+  });
+
+  it("formToCaseYaml keeps distance/scrollType on old assets", () => {
+    const noUntil = formToCaseYaml({
+      name: "t",
+      slug: "t-old",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "scroll",
+          action: "",
+          expected: "",
+          scrollTarget: "弹窗表单区域",
+          scrollDirection: "down",
+          scrollType: "singleAction",
+          scrollDistance: 400,
+          scrollUntil: "",
+        },
+      ],
+    });
+    expect(noUntil.steps).toEqual([
+      {
+        scroll: {
+          target: "弹窗表单区域",
+          direction: "down",
+          scrollType: "singleAction",
+          distance: 400,
+        },
+      },
+    ]);
+
+    const withUntilAndBottom = formToCaseYaml({
+      name: "t",
+      slug: "t-bottom",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "scroll",
+          action: "",
+          expected: "",
+          scrollTarget: "弹窗",
+          scrollDirection: "down",
+          scrollType: "scrollToBottom",
+          scrollDistance: 800,
+          scrollUntil: "金额",
+        },
+      ],
+    });
+    expect(withUntilAndBottom.steps[0]).toEqual({
+      scroll: {
+        target: "弹窗",
+        direction: "down",
+        scrollType: "scrollToBottom",
+        distance: 800,
+        until: "金额",
+      },
+    });
+  });
+
+  it("round-trips old yaml that already has distance and scrollType", () => {
+    const original = {
+      name: "旧滚动",
+      slug: "old-scroll",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "scroll" as const,
+          action: "",
+          expected: "",
+          scrollTarget: "弹窗表单区域",
+          scrollDirection: "down" as const,
+          scrollType: "singleAction" as const,
+          scrollDistance: 400,
+          scrollUntil: "",
+        },
+      ],
+    };
+    const yaml = formToCaseYaml(original);
+    const back = caseYamlToForm(yaml);
+    const again = formToCaseYaml(back);
+    expect(again.steps).toEqual(yaml.steps);
+    expect(again.steps[0]).toMatchObject({
+      scroll: {
+        scrollType: "singleAction",
+        distance: 400,
+      },
+    });
   });
 });
 

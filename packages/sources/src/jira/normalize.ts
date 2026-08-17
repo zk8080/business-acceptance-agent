@@ -3,6 +3,7 @@ import {
   formToCaseYaml,
   isEmptyExpected,
   looksLikePrecondition,
+  promoteScrollSteps,
   type CaseFormModel,
   type CaseFormStep,
 } from "@baa/schema";
@@ -178,15 +179,18 @@ export function normalizedToForm(
 ): CaseFormModel {
   const steps: CaseFormStep[] = n.steps.map((s) => ({
     key: newKey(),
+    kind: "step",
     action: s.action,
     expected: s.expected,
   }));
-  return {
+  const form: CaseFormModel = {
     name: n.name,
     slug,
     preconditions: n.preconditions,
     steps,
   };
+  promoteScrollSteps(form, n.warnings);
+  return form;
 }
 
 /** Build YAML with source meta; slug becomes YAML id. */

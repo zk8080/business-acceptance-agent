@@ -63,11 +63,11 @@ function newScrollStep(): CaseFormStep {
     kind: "scroll",
     action: "",
     expected: "",
+    scrollUntil: "",
     scrollTarget: "弹窗表单区域",
     scrollDirection: "down",
     scrollType: "singleAction",
     scrollDistance: "",
-    scrollUntil: "",
   };
 }
 
@@ -921,7 +921,7 @@ export function AssetsPage() {
                     <strong>步骤</strong>
                     <span className="muted">
                       {" "}
-                      做什么 / 应看到什么；弹窗长表单可加「滚动」
+                      做什么 / 应看到什么；弹窗长表单：写要看到的字段，不要写滚动距离
                     </span>
                   </div>
                   <div className="assets-step-ops">
@@ -972,6 +972,21 @@ export function AssetsPage() {
                       {s.kind === "scroll" ? (
                         <>
                           <label className="field">
+                            <span>滚到可见（推荐）</span>
+                            <input
+                              value={s.scrollUntil ?? ""}
+                              onChange={(e) =>
+                                updateStep(s.key, {
+                                  scrollUntil: e.target.value,
+                                })
+                              }
+                              placeholder="合同编号"
+                            />
+                            <span className="muted field-hint">
+                              填字段名或「可见文案」，不必写「可见/字段」后缀，无需像素。
+                            </span>
+                          </label>
+                          <label className="field">
                             <span>滚动区域（建议写弹窗/表单）</span>
                             <input
                               value={s.scrollTarget ?? ""}
@@ -983,70 +998,59 @@ export function AssetsPage() {
                               placeholder="弹窗表单区域"
                             />
                           </label>
-                          <div className="assets-form-grid">
-                            <label className="field">
-                              <span>方向</span>
-                              <select
-                                value={s.scrollDirection ?? "down"}
-                                onChange={(e) =>
-                                  updateStep(s.key, {
-                                    scrollDirection: e.target
-                                      .value as CaseFormStep["scrollDirection"],
-                                  })
-                                }
-                              >
-                                <option value="down">向下</option>
-                                <option value="up">向上</option>
-                                <option value="left">向左</option>
-                                <option value="right">向右</option>
-                              </select>
-                            </label>
-                            <label className="field">
-                              <span>方式</span>
-                              <select
-                                value={s.scrollType ?? "singleAction"}
-                                onChange={(e) =>
-                                  updateStep(s.key, {
-                                    scrollType: e.target
-                                      .value as CaseFormStep["scrollType"],
-                                  })
-                                }
-                              >
-                                <option value="singleAction">滚一段</option>
-                                <option value="scrollToBottom">滚到底</option>
-                                <option value="scrollToTop">滚到顶</option>
-                              </select>
-                            </label>
-                            <label className="field">
-                              <span>距离 px（可选）</span>
-                              <input
-                                type="number"
-                                min={1}
-                                value={s.scrollDistance ?? ""}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  updateStep(s.key, {
-                                    scrollDistance: v
-                                      ? Number(v)
-                                      : "",
-                                  });
-                                }}
-                                placeholder="如 400"
-                              />
-                            </label>
-                          </div>
                           <label className="field">
-                            <span>滚到可见（可选，滚完后等待）</span>
-                            <input
-                              value={s.scrollUntil ?? ""}
+                            <span>方向</span>
+                            <select
+                              value={s.scrollDirection ?? "down"}
                               onChange={(e) =>
                                 updateStep(s.key, {
-                                  scrollUntil: e.target.value,
+                                  scrollDirection: e.target
+                                    .value as CaseFormStep["scrollDirection"],
                                 })
                               }
-                              placeholder="合同编号字段可见"
-                            />
+                            >
+                              <option value="down">向下</option>
+                              <option value="up">向上</option>
+                              <option value="left">向左</option>
+                              <option value="right">向右</option>
+                            </select>
                           </label>
+                          <details className="assets-scroll-advanced">
+                            <summary>高级（无目标时才需要）</summary>
+                            <div className="assets-form-grid">
+                              <label className="field">
+                                <span>方式</span>
+                                <select
+                                  value={s.scrollType ?? "singleAction"}
+                                  onChange={(e) =>
+                                    updateStep(s.key, {
+                                      scrollType: e.target
+                                        .value as CaseFormStep["scrollType"],
+                                    })
+                                  }
+                                >
+                                  <option value="singleAction">滚一段</option>
+                                  <option value="scrollToBottom">滚到底</option>
+                                  <option value="scrollToTop">滚到顶</option>
+                                </select>
+                              </label>
+                              <label className="field">
+                                <span>距离 px（可选）</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={s.scrollDistance ?? ""}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    updateStep(s.key, {
+                                      scrollDistance: v ? Number(v) : "",
+                                    });
+                                  }}
+                                  placeholder="如 400"
+                                />
+                              </label>
+                            </div>
+                          </details>
                         </>
                       ) : (
                         <>

@@ -18,11 +18,25 @@ import { midsceneModelConfigBag } from "./midscene-config.js";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
 import {
+  routeAct,
+  routeAssert,
+  routeInputTarget,
+  routeWaitFor,
+  tryFillTarget,
+  tryQuotedClick,
+  tryUrlWait,
+  tryVisibilityWait,
+} from "./locators.js";
+import {
   resolveHighConfidenceScrollContainer,
   runScrollUntil,
   scrollByDistance,
   scrollToExtreme,
 } from "./scroll-into-view.js";
+
+const ASSERT_TIMEOUT_MS = 5_000;
+const WAIT_FOR_DEFAULT_MS = 15_000;
+const WAIT_MS_CAP = 120_000;
 
 export interface MidsceneUiDriverOptions {
   /** Active page from CdpAttachProvider after session_ready */
@@ -93,45 +107,30 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAct",
     };
     try {
-      const agent = await this.ensureAgent();
-      exec = { backend: "midscene", modelCalls: 1, strategy: "aiAct" };
-      try {
-        await agent.aiAct(instruction);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (/replann|replanningCycleLimit|REPLANNING_CYCLE_LIMIT/i.test(message)) {
-          throw new Error(
-            `${message}\n` +
-              `提示：单步 act 过复杂或控件难定位时会反复重规划。可 (1) 把 act 拆成更短的单动作；` +
-              `(2) 提高 MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT（当前默认 ${DEFAULT_REPLANNING_CYCLE_LIMIT}）。\n` +
-              `失败步骤文案：${instruction.slice(0, 200)}`,
-          );
-        }
-        throw err;
+      if (this.execPolicy !== "playwright_first") {
+        exec = await this.actMidsceneOnly(instruction, exec);
+        return;
       }
+      exec = await this.actPlaywrightFirst(instruction, exec);
     } finally {
       this.lastExec = exec;
     }
   }
 
   async input(params: InputParams): Promise<void> {
-    const holder: { exec: UiStepExecMeta } = {
-      exec: { backend: "midscene", modelCalls: 0, strategy: "aiInput" },
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiInput",
     };
     try {
-      const agent = await this.ensureAgent();
-      const page = this.requirePage();
-
-      // Empty text = clear field. Midscene aiInput('') is unreliable → DOM fallback.
-      if (params.text === "") {
-        await this.clearInputDom(page, agent, params.target, holder);
+      if (this.execPolicy !== "playwright_first") {
+        exec = await this.inputMidsceneOnly(params, exec);
         return;
       }
-
-      holder.exec = { backend: "midscene", modelCalls: 1, strategy: "aiInput" };
-      await agent.aiInput(params.target, { value: params.text, mode: "replace" });
+      exec = await this.inputPlaywrightFirst(params, exec);
     } finally {
-      this.lastExec = holder.exec;
+      this.lastExec = exec;
     }
   }
 
@@ -142,9 +141,11 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAssert",
     };
     try {
-      const agent = await this.ensureAgent();
-      exec = { backend: "midscene", modelCalls: 1, strategy: "aiAssert" };
-      await agent.aiAssert(params.instruction);
+      if (this.execPolicy !== "playwright_first") {
+        exec = await this.assertMidsceneOnly(params, exec);
+        return;
+      }
+      exec = await this.assertPlaywrightFirst(params, exec);
     } finally {
       this.lastExec = exec;
     }
@@ -179,22 +180,23 @@ export class MidsceneUiDriver implements UiDriver {
   }
 
   async wait(params: WaitParams): Promise<void> {
+    // wait.for is VL unless a URL / visibility sentence hits; never start it as playwright.
     let exec: UiStepExecMeta = params.for
       ? { backend: "midscene", modelCalls: 0, strategy: "aiWaitFor" }
       : { backend: "playwright", modelCalls: 0 };
     try {
-      if (params.for) {
-        const agent = await this.ensureAgent();
-        exec = { backend: "midscene", modelCalls: 1, strategy: "aiWaitFor" };
-        await agent.aiWaitFor(params.for, {
-          timeoutMs: params.ms && params.ms > 0 ? params.ms : 15_000,
-        });
+      if (!params.for) {
+        const ms = params.ms ?? 0;
+        if (ms > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(ms, WAIT_MS_CAP)));
+        }
         return;
       }
-      const ms = params.ms ?? 0;
-      if (ms > 0) {
-        await new Promise((r) => setTimeout(r, Math.min(ms, 120_000)));
+      if (this.execPolicy !== "playwright_first") {
+        exec = await this.waitMidsceneOnly(params, exec);
+        return;
       }
+      exec = await this.waitPlaywrightFirst(params, exec);
     } finally {
       this.lastExec = exec;
     }
@@ -353,6 +355,182 @@ export class MidsceneUiDriver implements UiDriver {
     };
   }
 
+  protected async actMidsceneOnly(
+    instruction: string,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const agent = await this.ensureAgent();
+    this.markVl(exec, "aiAct", 1);
+    await this.runAiAct(agent, instruction);
+    return exec;
+  }
+
+  protected async actPlaywrightFirst(
+    instruction: string,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const routed = routeAct(instruction);
+    if (!routed.tryDom) {
+      return this.actMidsceneOnly(instruction, exec);
+    }
+    let attempt: "ok" | "miss" | "ambiguous" = "miss";
+    try {
+      attempt = await tryQuotedClick(this.requirePage(), routed.ref);
+      if (attempt === "ok") {
+        return { backend: "playwright", modelCalls: 0, strategy: "quoted-click" };
+      }
+    } catch {
+      attempt = "miss";
+    }
+    exec.backend = "playwright_then_midscene";
+    exec.fallbackReason =
+      attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+    return this.actMidsceneOnly(instruction, exec);
+  }
+
+  protected async inputMidsceneOnly(
+    params: InputParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const agent = await this.ensureAgent();
+    const page = this.requirePage();
+    if (params.text === "") {
+      await this.clearInputDom(page, agent, params.target, exec);
+      return exec;
+    }
+    this.markVl(exec, "aiInput", 1);
+    await agent.aiInput(params.target, { value: params.text, mode: "replace" });
+    return exec;
+  }
+
+  protected async inputPlaywrightFirst(
+    params: InputParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const routed = routeInputTarget(params.target);
+    if (routed.tryDom) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      try {
+        attempt = await tryFillTarget(
+          this.requirePage(),
+          routed.ref,
+          params.text,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: params.text === "" ? "clear" : "fill",
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright_then_midscene";
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+    }
+    return this.inputMidsceneOnly(params, exec);
+  }
+
+  protected async assertMidsceneOnly(
+    params: AssertParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const agent = await this.ensureAgent();
+    this.markVl(exec, "aiAssert", 1);
+    await agent.aiAssert(params.instruction);
+    return exec;
+  }
+
+  protected async assertPlaywrightFirst(
+    params: AssertParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const routed = routeAssert(params.instruction);
+    if (routed.tryDom) {
+      try {
+        if (routed.kind === "url") {
+          await tryUrlWait(
+            this.requirePage(),
+            routed.pattern,
+            ASSERT_TIMEOUT_MS,
+          );
+          return { backend: "playwright", modelCalls: 0, strategy: "waitForURL" };
+        }
+        const attempt = await tryVisibilityWait(
+          this.requirePage(),
+          routed.ref,
+          routed.kind,
+          ASSERT_TIMEOUT_MS,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: routed.kind,
+          };
+        }
+        exec.fallbackReason =
+          attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      } catch {
+        exec.fallbackReason = "timeout";
+      }
+      exec.backend = "playwright_then_midscene";
+    }
+    return this.assertMidsceneOnly(params, exec);
+  }
+
+  protected async waitMidsceneOnly(
+    params: WaitParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const agent = await this.ensureAgent();
+    this.markVl(exec, "aiWaitFor", 1);
+    await agent.aiWaitFor(params.for!, {
+      timeoutMs:
+        params.ms && params.ms > 0 ? params.ms : WAIT_FOR_DEFAULT_MS,
+    });
+    return exec;
+  }
+
+  protected async waitPlaywrightFirst(
+    params: WaitParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const text = params.for ?? "";
+    const routed = routeWaitFor(text);
+    const timeout =
+      params.ms && params.ms > 0 ? params.ms : WAIT_FOR_DEFAULT_MS;
+    if (routed.tryDom) {
+      try {
+        if (routed.kind === "url") {
+          await tryUrlWait(this.requirePage(), routed.pattern, timeout);
+          return { backend: "playwright", modelCalls: 0, strategy: "waitForURL" };
+        }
+        const attempt = await tryVisibilityWait(
+          this.requirePage(),
+          routed.ref,
+          routed.kind,
+          timeout,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: routed.kind === "hidden" ? "wait-hidden" : "wait-visible",
+          };
+        }
+        exec.fallbackReason =
+          attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      } catch {
+        exec.fallbackReason = "timeout";
+      }
+      exec.backend = "playwright_then_midscene";
+    }
+    return this.waitMidsceneOnly(params, exec);
+  }
+
   protected async ensureAgent(): Promise<PlaywrightAgent> {
     if (this.agent && !this.agent.destroyed) {
       return this.agent;
@@ -426,18 +604,15 @@ export class MidsceneUiDriver implements UiDriver {
 
   /**
    * Clear input via locate + DOM, with Midscene aiClearInput as secondary path.
+   * Mutates exec before each VL call so a throw still lands this step.
    */
   private async clearInputDom(
     page: Page,
     agent: PlaywrightAgent,
     target: string,
-    holder: { exec: UiStepExecMeta },
+    exec: UiStepExecMeta,
   ): Promise<void> {
-    holder.exec = {
-      backend: "midscene",
-      modelCalls: 1,
-      strategy: "aiLocate",
-    };
+    this.markVl(exec, "aiLocate", 1);
     try {
       const locate = await agent.aiLocate(target);
       const [x, y] = locate.center;
@@ -460,17 +635,45 @@ export class MidsceneUiDriver implements UiDriver {
       await page.keyboard.up(mod);
       await page.keyboard.press("Backspace");
     } catch {
-      holder.exec = {
-        backend: "midscene",
-        modelCalls: 2,
-        strategy: "aiLocate+aiClearInput",
-      };
+      this.markVl(exec, "aiLocate+aiClearInput", 2);
       try {
         await agent.aiClearInput(target);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(`清空输入失败（target=${target}）: ${message}`);
       }
+    }
+  }
+
+  private markVl(
+    exec: UiStepExecMeta,
+    strategy: string,
+    modelCalls: number,
+  ): void {
+    if (exec.backend !== "playwright_then_midscene") {
+      exec.backend = "midscene";
+    }
+    exec.strategy = strategy;
+    exec.modelCalls = modelCalls;
+  }
+
+  private async runAiAct(
+    agent: PlaywrightAgent,
+    instruction: string,
+  ): Promise<void> {
+    try {
+      await agent.aiAct(instruction);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/replann|replanningCycleLimit|REPLANNING_CYCLE_LIMIT/i.test(message)) {
+        throw new Error(
+          `${message}\n` +
+            `提示：单步 act 过复杂或控件难定位时会反复重规划。可 (1) 把 act 拆成更短的单动作；` +
+            `(2) 提高 MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT（当前默认 ${DEFAULT_REPLANNING_CYCLE_LIMIT}）。\n` +
+            `失败步骤文案：${instruction.slice(0, 200)}`,
+        );
+      }
+      throw err;
     }
   }
 }

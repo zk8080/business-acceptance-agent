@@ -3,6 +3,11 @@ import type { Locator } from "playwright-core";
 import {
   extractQuotedName,
   extractUntilRef,
+  parseUrlSentence,
+  routeAct,
+  routeAssert,
+  routeInputTarget,
+  routeWaitFor,
   visibleCount,
 } from "./locators.js";
 
@@ -81,5 +86,143 @@ describe("visibleCount", () => {
     await expect(visibleCount(loc)).resolves.toBe(1);
     expect(filter).toHaveBeenCalledOnce();
     expect(count).toHaveBeenCalledOnce();
+  });
+});
+
+/** §4.2 rows 1–19: pw = try DOM, vl = no DOM attempt. */
+const ACT_CORPUS: Array<{
+  n: number;
+  input: string;
+  tryDom: boolean;
+  ref?: string;
+}> = [
+  { n: 1, input: "点击「保存」", tryDom: true, ref: "保存" },
+  { n: 2, input: "点开「新建」", tryDom: true, ref: "新建" },
+  { n: 3, input: "单击「确定」", tryDom: true, ref: "确定" },
+  { n: 4, input: "按下「提交」", tryDom: true, ref: "提交" },
+  { n: 5, input: "点击保存", tryDom: false },
+  { n: 6, input: "点击「保存」然后点击「取消」", tryDom: false },
+  { n: 7, input: "在弹窗中，点击「保存」", tryDom: false },
+  { n: 8, input: "打开并选择「项目」", tryDom: false },
+  { n: 9, input: "展开「生成任务的中心」下拉并选择", tryDom: false },
+  { n: 10, input: "点击「保存」和「取消」", tryDom: false },
+  { n: 11, input: "如果出现「保存」则点击", tryDom: false },
+  { n: 12, input: "点击「生成任务的项目」", tryDom: true, ref: "生成任务的项目" },
+  { n: 13, input: "搜索并选择多个选项", tryDom: false },
+  { n: 14, input: "点击「 保存 」", tryDom: true, ref: "保存" },
+  { n: 15, input: "hover「更多」", tryDom: false },
+  { n: 16, input: "双击「行」", tryDom: false },
+  { n: 17, input: "点击「确定」按钮", tryDom: false },
+  { n: 18, input: "点击「显示」", tryDom: true, ref: "显示" },
+  { n: 19, input: "点击「更多字段」", tryDom: true, ref: "更多字段" },
+];
+
+describe("routeAct §4.2 corpus", () => {
+  it.each(ACT_CORPUS)("$n $input", ({ input, tryDom, ref }) => {
+    const routed = routeAct(input);
+    expect(routed.tryDom).toBe(tryDom);
+    if (tryDom) {
+      expect(routed).toEqual({ tryDom: true, ref });
+    }
+  });
+
+  it("rows 18–19 keep 显示/字段 (extractQuotedName, not VIS_SUFFIX)", () => {
+    expect(routeAct("点击「显示」")).toEqual({ tryDom: true, ref: "显示" });
+    expect(extractQuotedName("点击「显示」")).toBe("显示");
+    expect(routeAct("点击「更多字段」")).toEqual({
+      tryDom: true,
+      ref: "更多字段",
+    });
+    expect(extractQuotedName("点击「更多字段」")).toBe("更多字段");
+  });
+});
+
+describe("routeAssert / routeWaitFor §4.3 corpus", () => {
+  it("quoted visibility is pw and strips 字段 via extractUntilRef", () => {
+    expect(routeAssert("「合同编号」可见")).toEqual({
+      tryDom: true,
+      kind: "visible",
+      ref: "合同编号",
+    });
+    expect(routeAssert("「合同编号字段」可见")).toEqual({
+      tryDom: true,
+      kind: "visible",
+      ref: "合同编号",
+    });
+    expect(routeAssert("出现「成功」")).toEqual({
+      tryDom: true,
+      kind: "visible",
+      ref: "成功",
+    });
+    expect(routeAssert("「保存」消失")).toEqual({
+      tryDom: true,
+      kind: "hidden",
+      ref: "保存",
+    });
+    expect(routeWaitFor("「合同编号」可见")).toEqual(routeAssert("「合同编号」可见"));
+  });
+
+  it("unquoted visibility / prose is vl", () => {
+    expect(routeAssert("合同编号可见").tryDom).toBe(false);
+    expect(routeAssert("出现成功提示").tryDom).toBe(false);
+    expect(routeAssert("布局不错").tryDom).toBe(false);
+  });
+
+  it("URL sentences and bare paths are pw", () => {
+    expect(routeAssert("地址包含 /tasks")).toEqual({
+      tryDom: true,
+      kind: "url",
+      pattern: "**/tasks**",
+    });
+    expect(routeWaitFor("地址包含 /tasks")).toEqual({
+      tryDom: true,
+      kind: "url",
+      pattern: "**/tasks**",
+    });
+    expect(routeAssert("页面地址为 /tasks")).toEqual({
+      tryDom: true,
+      kind: "url",
+      pattern: "**/tasks",
+    });
+    expect(routeAssert("URL是 https://example.com/x")).toEqual({
+      tryDom: true,
+      kind: "url",
+      pattern: "https://example.com/x",
+    });
+    expect(routeAssert("/tasks")).toEqual({
+      tryDom: true,
+      kind: "url",
+      pattern: "**/tasks",
+    });
+  });
+});
+
+describe("parseUrlSentence", () => {
+  it("maps 包含 to **path** and 为/是 to **path or exact", () => {
+    expect(parseUrlSentence("地址包含 /tasks")).toEqual({
+      pattern: "**/tasks**",
+    });
+    expect(parseUrlSentence("路径为 /foo")).toEqual({ pattern: "**/foo" });
+    expect(parseUrlSentence("页面URL是 /bar")).toEqual({ pattern: "**/bar" });
+    expect(parseUrlSentence("/only")).toEqual({ pattern: "**/only" });
+  });
+});
+
+describe("routeInputTarget", () => {
+  it("allows unquoted short targets and strips VIS_SUFFIX", () => {
+    expect(routeInputTarget("合同编号")).toEqual({
+      tryDom: true,
+      ref: "合同编号",
+    });
+    expect(routeInputTarget("合同编号字段可见")).toEqual({
+      tryDom: true,
+      ref: "合同编号",
+    });
+  });
+
+  it("rejects 然后 / 下拉 / over-long targets", () => {
+    expect(routeInputTarget("然后填合同编号").tryDom).toBe(false);
+    expect(routeInputTarget("项目下拉").tryDom).toBe(false);
+    expect(routeInputTarget("甲".repeat(41)).tryDom).toBe(false);
   });
 });

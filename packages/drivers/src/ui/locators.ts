@@ -1,10 +1,49 @@
-import type { Locator } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { normalizeLabelText } from "./dom-assert.js";
 
 /** Visibility / field suffixes stripped only by extractUntilRef — never by act quotes. */
 export const VIS_SUFFIX = /(可见|出现|显示|能看到|字段|表单项|输入框)+$/;
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
+const QUOTE_ALL = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g;
+
+/** Whole-sentence v1 click: verb + one quoted name, nothing else. */
+const ACT_CLICK =
+  /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/;
+
+const ACT_VETO_COMPOSE = /然后|接着|同时|之后|并且|打开并|搜索并选择/;
+const ACT_VETO_PLAN = /如果|任意|大概|附近|看起来|应该是/;
+const ACT_VETO_DROPDOWN = /下拉|字典|筛选/;
+
+const QUOTED_VISIBLE =
+  /^[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(可见|出现|显示|能看到)\s*$/;
+const APPEAR_QUOTED =
+  /^(出现|显示)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/;
+const QUOTED_HIDDEN =
+  /^[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(消失|不可见|不显示)\s*$/;
+
+const URL_SENTENCE =
+  /^(?:页面)?(?:地址|URL|url|路径)\s*(包含|为|是)\s*(\S+)\s*$/;
+const BARE_PATH = /^\/[A-Za-z0-9_./?&=%-]+$/;
+
+const INPUT_VETO = /然后|下拉/;
+
+export type DomAttempt = "ok" | "miss" | "ambiguous";
+
+export type ActRoute =
+  | { tryDom: true; ref: string }
+  | { tryDom: false; reason: string };
+
+export type AssertRoute =
+  | { tryDom: true; kind: "visible" | "hidden"; ref: string }
+  | { tryDom: true; kind: "url"; pattern: string }
+  | { tryDom: false; reason: string };
+
+export type InputRoute =
+  | { tryDom: true; ref: string }
+  | { tryDom: false; reason: string };
+
+export type UrlWait = { pattern: string };
 
 /** Act only: quoted text + normalize. Does not strip VIS_SUFFIX. */
 export function extractQuotedName(text: string): string | null {
@@ -28,4 +67,163 @@ export function extractUntilRef(text: string): string | null {
 
 export async function visibleCount(loc: Locator): Promise<number> {
   return loc.filter({ visible: true }).count();
+}
+
+function quoteBlockCount(text: string): number {
+  return [...text.matchAll(QUOTE_ALL)].length;
+}
+
+export function parseUrlSentence(text: string): UrlWait | null {
+  const t = text.trim();
+  const m = t.match(URL_SENTENCE);
+  if (m) {
+    const op = m[1];
+    const path = m[2] ?? "";
+    if (op === "包含") return { pattern: `**${path}**` };
+    if (path.startsWith("/")) return { pattern: `**${path}` };
+    return { pattern: path };
+  }
+  if (BARE_PATH.test(t)) return { pattern: `**${t}` };
+  return null;
+}
+
+/** Frozen §4.2: pw = try DOM; vl = no DOM attempt. */
+export function routeAct(instruction: string): ActRoute {
+  const t = instruction.trim();
+  if (ACT_VETO_COMPOSE.test(t) || ACT_VETO_PLAN.test(t) || ACT_VETO_DROPDOWN.test(t)) {
+    return { tryDom: false, reason: "veto" };
+  }
+  if (/展开/.test(t) && /选|选择/.test(t)) {
+    return { tryDom: false, reason: "veto-expand-select" };
+  }
+  if (quoteBlockCount(t) >= 2) {
+    return { tryDom: false, reason: "multi-quote" };
+  }
+  if (!ACT_CLICK.test(t)) {
+    return { tryDom: false, reason: "not-quoted-click" };
+  }
+  const ref = extractQuotedName(t);
+  if (!ref) return { tryDom: false, reason: "no-ref" };
+  return { tryDom: true, ref };
+}
+
+/** Frozen §4.3: quoted visibility / URL only. Unquoted 合同编号可见 is VL. */
+export function routeAssert(instruction: string): AssertRoute {
+  const t = instruction.trim();
+  const url = parseUrlSentence(t);
+  if (url) return { tryDom: true, kind: "url", pattern: url.pattern };
+  if (QUOTED_VISIBLE.test(t) || APPEAR_QUOTED.test(t)) {
+    const ref = extractUntilRef(t);
+    if (!ref) return { tryDom: false, reason: "no-ref" };
+    return { tryDom: true, kind: "visible", ref };
+  }
+  if (QUOTED_HIDDEN.test(t)) {
+    const ref = extractUntilRef(t);
+    if (!ref) return { tryDom: false, reason: "no-ref" };
+    return { tryDom: true, kind: "hidden", ref };
+  }
+  return { tryDom: false, reason: "not-visibility-or-url" };
+}
+
+/** wait.for uses the same visibility / URL whitelist as assert. */
+export function routeWaitFor(text: string): AssertRoute {
+  return routeAssert(text);
+}
+
+export function routeInputTarget(target: string): InputRoute {
+  const t = target.trim();
+  if (INPUT_VETO.test(t) || t.length > 40) {
+    return { tryDom: false, reason: "veto" };
+  }
+  const ref = extractUntilRef(t);
+  if (!ref) return { tryDom: false, reason: "no-ref" };
+  return { tryDom: true, ref };
+}
+
+async function uniqueVisible(loc: Locator): Promise<Locator | "miss" | "ambiguous"> {
+  const n = await visibleCount(loc);
+  if (n === 1) return loc.filter({ visible: true });
+  if (n > 1) return "ambiguous";
+  return "miss";
+}
+
+/**
+ * Walk locators in order. visibleCount > 1 aborts immediately (no later roles, no .first()).
+ */
+async function firstUnique(
+  locs: Locator[],
+): Promise<Locator | "miss" | "ambiguous"> {
+  for (const loc of locs) {
+    const hit = await uniqueVisible(loc);
+    if (hit === "ambiguous") return "ambiguous";
+    if (hit !== "miss") return hit;
+  }
+  return "miss";
+}
+
+export async function tryQuotedClick(page: Page, ref: string): Promise<DomAttempt> {
+  const roles = ["button", "link", "tab", "menuitem"] as const;
+  const locs: Locator[] = [
+    ...roles.map((role) => page.getByRole(role, { name: ref, exact: true })),
+    page.getByLabel(ref, { exact: true }),
+    page.getByText(ref, { exact: true }),
+  ];
+  const hit = await firstUnique(locs);
+  if (hit === "miss" || hit === "ambiguous") return hit;
+  await hit.click();
+  return "ok";
+}
+
+export async function tryVisibilityWait(
+  page: Page,
+  ref: string,
+  state: "visible" | "hidden",
+  timeoutMs: number,
+): Promise<DomAttempt> {
+  const locs: Locator[] = [
+    page.getByLabel(ref, { exact: true }),
+    page.getByRole("textbox", { name: ref, exact: true }),
+    page.getByRole("button", { name: ref, exact: true }),
+    page.getByRole("heading", { name: ref, exact: true }),
+    page.getByText(ref, { exact: true }),
+  ];
+  const hit = await firstUnique(locs);
+  if (hit === "miss" || hit === "ambiguous") return hit;
+  await hit.waitFor({ state, timeout: timeoutMs });
+  return "ok";
+}
+
+export async function tryUrlWait(
+  page: Page,
+  pattern: string,
+  timeoutMs: number,
+): Promise<void> {
+  await page.waitForURL(pattern, { timeout: timeoutMs });
+}
+
+export async function tryFillTarget(
+  page: Page,
+  ref: string,
+  text: string,
+): Promise<DomAttempt> {
+  const roles = ["textbox", "searchbox", "spinbutton"] as const;
+  const locs: Locator[] = [
+    page.getByLabel(ref, { exact: true }),
+    ...roles.map((role) => page.getByRole(role, { name: ref, exact: true })),
+    page.getByPlaceholder(ref, { exact: true }),
+  ];
+  const hit = await firstUnique(locs);
+  if (hit === "miss" || hit === "ambiguous") return hit;
+  try {
+    await hit.fill(text);
+    return "ok";
+  } catch {
+    if (text !== "") return "miss";
+    try {
+      await hit.clear();
+      return "ok";
+    } catch {
+      return "miss";
+    }
+  }
 }

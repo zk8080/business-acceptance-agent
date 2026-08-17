@@ -165,6 +165,43 @@ function drawerHtml(spacerPx: number): string {
   </body></html>`;
 }
 
+/** Default antd wrap (`overflow: auto`, not overflowing) + max-height body. */
+function defaultAntdBodyScrollHtml(opts: {
+  spacerPx: number;
+  hiddenDuplicate?: boolean;
+}): string {
+  const hidden = opts.hiddenDuplicate
+    ? `<div class="tab-pane" style="display:none">
+         <label for="hidden-cno">合同编号</label>
+         <input id="hidden-cno" />
+       </div>`
+    : "";
+  return `<!doctype html><html><head><style>
+    html, body { margin: 0; }
+    .page-long { height: 4000px; background: #eee; }
+    .ant-modal-wrap {
+      position: fixed; inset: 0; overflow: auto;
+      background: rgba(0,0,0,.35);
+    }
+    .ant-modal { width: 420px; margin: 24px auto; background: #fff; }
+    .ant-modal-body { max-height: 180px; overflow: auto; }
+  </style></head><body>
+    <div class="page-long">page behind</div>
+    <div class="ant-modal-wrap">
+      <div class="ant-modal" role="dialog" aria-modal="true">
+        <div class="ant-modal-body">
+          ${hidden}
+          ${opts.spacerPx ? `<div id="pad" style="height:${opts.spacerPx}px">pad</div>` : ""}
+          <div class="tab-pane">
+            <label for="cno">合同编号</label>
+            <input id="cno" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </body></html>`;
+}
+
 function virtualHtml(): string {
   return `<!doctype html><html><head><style>
     html, body { margin: 0; }
@@ -314,6 +351,59 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             await page.locator(".ant-modal-body").evaluate((el) => el.scrollTop),
           ).toBeGreaterThan(100);
         });
+      },
+      30_000,
+    );
+
+    it(
+      "default wrap overflow:auto loses to an overflowing max-height modal body",
+      async () => {
+        await withHtml(
+          defaultAntdBodyScrollHtml({ spacerPx: 900 }),
+          async (page) => {
+            const aiScroll = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiScroll }),
+            );
+            await ui.scroll({ target: "弹窗", until: "合同编号" });
+            expect(ui.getLastExec()?.backend).toBe("playwright");
+            expect(ui.getLastExec()?.modelCalls).toBe(0);
+            expect(aiScroll).not.toHaveBeenCalled();
+            expect(
+              await page.locator(".ant-modal-body").evaluate((el) => el.scrollTop),
+            ).toBeGreaterThan(100);
+            expect(
+              await page.locator(".ant-modal-wrap").evaluate((el) => el.scrollTop),
+            ).toBe(0);
+            expect(await pageScrollTop(page)).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "hidden+visible duplicate uses the visible locator (no strict elementHandle throw)",
+      async () => {
+        await withHtml(
+          defaultAntdBodyScrollHtml({ spacerPx: 0, hiddenDuplicate: true }),
+          async (page) => {
+            const aiScroll = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiScroll }),
+            );
+            await ui.scroll({ target: "弹窗", until: "合同编号" });
+            expect(ui.getLastExec()?.backend).toBe("playwright");
+            expect(ui.getLastExec()?.modelCalls).toBe(0);
+            expect(ui.getLastExec()?.strategy).toMatch(/already-visible|incremental/);
+            expect(aiScroll).not.toHaveBeenCalled();
+            expect(await page.locator("#cno").isVisible()).toBe(true);
+          },
+        );
       },
       30_000,
     );

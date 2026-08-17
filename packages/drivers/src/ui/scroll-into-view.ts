@@ -85,22 +85,17 @@ async function markScrollContainer(
   }
 
   await shell.evaluate((shellEl: any, state: { token: string; hasOverlay: boolean }) => {
-    const g = globalThis as unknown as {
-      document: any;
-      getComputedStyle: (el: any) => { overflowX: string; overflowY: string };
-    };
-    const document = g.document;
-    const getComputedStyle = g.getComputedStyle;
+    const document = (globalThis as unknown as { document: any }).document;
 
-    function isScrollable(el: any, axis: "x" | "y"): boolean {
-      const style = getComputedStyle(el);
-      const overflow = axis === "y" ? style.overflowY : style.overflowX;
-      if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") {
-        return true;
-      }
+    function overflows(el: any, axis: "x" | "y"): boolean {
       const scrollSize = axis === "y" ? el.scrollHeight : el.scrollWidth;
       const clientSize = axis === "y" ? el.clientHeight : el.clientWidth;
       return scrollSize > clientSize + 4;
+    }
+
+    // overflow:auto alone is not enough — default antd wrap is auto but does not move.
+    function isScrollable(el: any): boolean {
+      return overflows(el, "y") || overflows(el, "x");
     }
 
     function preferWrapBody(el: any): number {
@@ -149,12 +144,11 @@ async function markScrollContainer(
         ? [document.scrollingElement, document.documentElement, document.body]
         : [],
     );
-    const scrollable = cands.filter(
-      (el) => isScrollable(el, "y") || isScrollable(el, "x"),
-    );
-    const pool0 = scrollable.length ? scrollable : cands;
-    const pool = pool0.filter((el) => !banned.has(el));
-    const use = pool.length ? pool : pool0;
+    const moving = cands.filter(isScrollable);
+    const notBanned = (list: any[]) =>
+      state.hasOverlay ? list.filter((el) => !banned.has(el)) : list;
+    const pool = notBanned(moving.length ? moving : cands);
+    const use = pool.length ? pool : [shellEl];
     use.sort((a, b) => {
       const d = b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight;
       if (d !== 0) return d;
@@ -222,7 +216,7 @@ export async function findUntilCheap(
   ];
   for (const loc of tries) {
     const n = await visibleCount(loc);
-    if (n === 1) return loc;
+    if (n === 1) return loc.filter({ visible: true });
     if (n > 1) return null;
   }
   return null;
@@ -270,14 +264,16 @@ export async function scrollTargetWithinContainer(
   container: Locator,
   dir: ScrollDirection,
 ): Promise<void> {
+  const page = container.page();
+  const overlayOpen = Boolean(await firstVisibleOverlayShell(page));
+  const targetInOverlay = await isInsideOverlay(target).catch(() => false);
   const pageLike = await isPageLikeScroller(container);
-  const overlay = await isInsideOverlay(container);
-  // Naked scrollIntoViewIfNeeded on a dialog target scrolls the page behind it.
-  if (pageLike && !overlay) {
+  // Never scrollIntoViewIfNeeded while a dialog/drawer is open — it moves the page behind.
+  if (pageLike && !overlayOpen && !targetInOverlay) {
     await target.scrollIntoViewIfNeeded().catch(() => undefined);
     return;
   }
-  const handle = await target.elementHandle();
+  const handle = await target.elementHandle().catch(() => null);
   if (!handle) return;
   const axis = dir === "left" || dir === "right" ? "x" : "y";
   await container.evaluate((c: any, state: { el: any; axis: string }) => {
@@ -402,10 +398,14 @@ export async function runScrollUntil(
   const dir: ScrollDirection = params.direction ?? "down";
 
   const tryShow = async (): Promise<boolean> => {
-    const found = await findUntilCheap(container, until);
-    if (!found) return false;
-    await scrollTargetWithinContainer(found, container, dir);
-    return isVisibleInContainer(found, container, dir);
+    try {
+      const found = await findUntilCheap(container, until);
+      if (!found) return false;
+      await scrollTargetWithinContainer(found, container, dir);
+      return isVisibleInContainer(found, container, dir);
+    } catch {
+      return false;
+    }
   };
 
   if (await tryShow()) {

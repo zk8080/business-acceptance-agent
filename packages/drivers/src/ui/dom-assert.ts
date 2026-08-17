@@ -66,6 +66,20 @@ export async function collectVisibleFormLabels(
   return found;
 }
 
+/** First visible match; does not fall back to a hidden nth(0). */
+export async function firstVisibleLocator(
+  loc: Locator,
+  max?: number,
+): Promise<Locator | null> {
+  const n = await loc.count().catch(() => 0);
+  const limit = Math.min(n, max ?? n);
+  for (let i = 0; i < limit; i++) {
+    const item = loc.nth(i);
+    if (await item.isVisible().catch(() => false)) return item;
+  }
+  return null;
+}
+
 export async function resolveDomScope(
   page: Page,
   scopeHint?: string,
@@ -85,11 +99,8 @@ export async function resolveDomScope(
         return filtered.first();
       }
     }
-    // Prefer visible dialog
-    for (let i = 0; i < dialogCount; i++) {
-      const d = dialogs.nth(i);
-      if (await d.isVisible().catch(() => false)) return d;
-    }
+    const visible = await firstVisibleLocator(dialogs);
+    if (visible) return visible;
     return dialogs.first();
   }
 

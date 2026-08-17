@@ -16,6 +16,13 @@ import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
 import { runAssertDom } from "./dom-assert.js";
+import { STAGE_DEFAULT } from "./exec-policy.js";
+import {
+  resolveHighConfidenceScrollContainer,
+  runScrollUntil,
+  scrollByDistance,
+  scrollToExtreme,
+} from "./scroll-into-view.js";
 
 export interface MidsceneUiDriverOptions {
   /** Active page from CdpAttachProvider after session_ready */
@@ -200,26 +207,11 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiScroll",
     };
     try {
-      const agent = await this.ensureAgent();
-      const direction = params.direction ?? "down";
-      const scrollType = params.scrollType ?? "singleAction";
-      const locate = params.target?.trim() || undefined;
-
-      exec = { backend: "midscene", modelCalls: 1, strategy: "aiScroll" };
-      await agent.aiScroll(locate, {
-        direction,
-        scrollType,
-        distance: params.distance ?? null,
-      });
-
-      if (params.until?.trim()) {
-        exec = {
-          backend: "midscene",
-          modelCalls: 2,
-          strategy: "aiScroll+aiWaitFor",
-        };
-        await agent.aiWaitFor(params.until.trim(), { timeoutMs: 15_000 });
+      if (this.execPolicy !== "playwright_first") {
+        exec = await this.scrollMidsceneOnly(params, exec);
+        return;
       }
+      exec = await this.scrollPlaywrightFirst(params, exec);
     } finally {
       this.lastExec = exec;
     }
@@ -268,6 +260,97 @@ export class MidsceneUiDriver implements UiDriver {
       this.reportPath = this.findLatestReport();
     }
     return this.reportPath;
+  }
+
+  private get execPolicy(): UiExecPolicy {
+    return this.options.execPolicy ?? STAGE_DEFAULT;
+  }
+
+  protected canEnsureAgent(): boolean {
+    return this.options.getPage() != null;
+  }
+
+  protected async scrollMidsceneOnly(
+    params: ScrollParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const agent = await this.ensureAgent();
+    const direction = params.direction ?? "down";
+    const scrollType = params.scrollType ?? "singleAction";
+    const locate = params.target?.trim() || undefined;
+
+    // Mutate the caller's object so a throw still lands this step in public finally.
+    exec.backend = "midscene";
+    exec.modelCalls = 1;
+    exec.strategy = "aiScroll";
+    await agent.aiScroll(locate, {
+      direction,
+      scrollType,
+      distance: params.distance ?? null,
+    });
+
+    if (params.until?.trim()) {
+      exec.modelCalls = 2;
+      exec.strategy = "aiScroll+aiWaitFor";
+      await agent.aiWaitFor(params.until.trim(), { timeoutMs: 15_000 });
+    }
+    return exec;
+  }
+
+  protected async scrollPlaywrightFirst(
+    params: ScrollParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const until = params.until?.trim();
+    const noDistance = !(params.distance && params.distance > 0);
+    const single = !params.scrollType || params.scrollType === "singleAction";
+    if (!until && single && noDistance) {
+      return this.scrollMidsceneOnly(params, exec);
+    }
+    if (!until) {
+      return this.runLegacyScroll(params, exec);
+    }
+    return runScrollUntil(this.requirePage(), params, exec, {
+      fallbackMidscene: (current) => this.scrollMidsceneOnly(params, current),
+      canEnsureAgent: () => this.canEnsureAgent(),
+    });
+  }
+
+  protected async runLegacyScroll(
+    params: ScrollParams,
+    exec: UiStepExecMeta,
+  ): Promise<UiStepExecMeta> {
+    const page = this.requirePage();
+    const container = await resolveHighConfidenceScrollContainer(
+      page,
+      params.target,
+    );
+    if (!container) {
+      return this.scrollMidsceneOnly(params, exec);
+    }
+    try {
+      const type = params.scrollType;
+      if (type && type !== "singleAction") {
+        await scrollToExtreme(container, type);
+        return { backend: "playwright", modelCalls: 0, strategy: type };
+      }
+      if (params.distance && params.distance > 0) {
+        await scrollByDistance(
+          container,
+          params.direction ?? "down",
+          params.distance,
+        );
+        return { backend: "playwright", modelCalls: 0, strategy: "distance" };
+      }
+    } catch {
+      /* container write failed — same VL fallback as until-exhausted */
+    }
+    exec = await this.scrollMidsceneOnly(params, exec);
+    return {
+      ...exec,
+      backend: "playwright_then_midscene",
+      fallbackReason: "legacy-scroll-failed",
+    };
   }
 
   protected async ensureAgent(): Promise<PlaywrightAgent> {

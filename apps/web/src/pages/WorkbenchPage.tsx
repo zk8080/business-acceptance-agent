@@ -3,6 +3,12 @@ import { Link } from "react-router-dom";
 import { BaaApiError } from "@baa/api-client";
 import { api } from "../api/client";
 
+type StepBackendCounts = {
+  playwright: number;
+  midscene: number;
+  playwright_then_midscene: number;
+};
+
 type Workbench = Awaited<ReturnType<typeof api.getWorkbench>>;
 type WorkbenchCase = Workbench["cases"][number];
 type LatestCase = NonNullable<Workbench["latestRun"]>["cases"][number];
@@ -58,6 +64,23 @@ function Sparkline({ history }: { history?: string[] }) {
   );
 }
 
+function formatExecCounts(run: object): string | null {
+  const extra = run as {
+    vlCalls?: number;
+    stepBackendCounts?: StepBackendCounts;
+  };
+  const parts: string[] = [];
+  if (typeof extra.vlCalls === "number") parts.push(`VL ${extra.vlCalls}`);
+  const counts = extra.stepBackendCounts;
+  if (counts && typeof counts.playwright === "number") {
+    parts.push(`PW ${counts.playwright}`);
+  }
+  if (counts && typeof counts.playwright_then_midscene === "number") {
+    parts.push(`混合 ${counts.playwright_then_midscene}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function FailureCard({
   rc,
   runReportUrl,
@@ -103,7 +126,9 @@ function FailureCard({
                 打开报告
               </a>
             ) : (
-              <span className="link-btn disabled">暂无报告</span>
+              <span className="link-btn disabled">
+                无视觉报告（本轮未调用 VL）
+              </span>
             )}
             {rc.evidenceUrl ? (
               <a
@@ -512,6 +537,14 @@ export function WorkbenchPage() {
                   </span>
                   <span className="sep">·</span>
                   {formatMs(data.latestRun.durationMs)}
+                  {formatExecCounts(data.latestRun) ? (
+                    <>
+                      <span className="sep">·</span>
+                      <span className="wb-exec-counts">
+                        {formatExecCounts(data.latestRun)}
+                      </span>
+                    </>
+                  ) : null}
                 </p>
               ) : (
                 <p className="wb-round-sub">尚无运行记录</p>
@@ -526,6 +559,10 @@ export function WorkbenchPage() {
               >
                 本轮报告
               </a>
+            ) : data?.latestRun ? (
+              <span className="muted report-none">
+                无视觉报告（本轮未调用 VL）
+              </span>
             ) : null}
           </div>
 

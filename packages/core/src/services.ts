@@ -8,6 +8,7 @@ import {
   type RunRepo,
   type SettingsRepo,
   type SuiteRepo,
+  type UiExecBackend,
 } from "@baa/ports";
 import {
   ErrorCode,
@@ -41,7 +42,14 @@ import {
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import type { JobWorker } from "./job-worker.js";
-import { buildWorkbench, type WorkbenchResponse } from "./workbench.js";
+import {
+  appendExecBackendHint,
+  buildWorkbench,
+  execMetaFromPayload,
+  normalizeStepBackendCounts,
+  type StepBackendCounts,
+  type WorkbenchResponse,
+} from "./workbench.js";
 
 const JIRA_IMPORT_CONCURRENCY = 2;
 const JIRA_IMPORT_MAX_DURATION_MS = 90_000;
@@ -139,6 +147,8 @@ export interface RunDetail {
     skipped: number;
   };
   driverMode: string | null;
+  vlCalls?: number;
+  stepBackendCounts?: StepBackendCounts;
   cases: {
     id: string;
     caseSlug: string;
@@ -162,6 +172,9 @@ export interface RunDetail {
       durationMs: number | null;
       evidenceUrl: string | null;
       stepPayloadJson: string;
+      backend?: UiExecBackend;
+      modelCalls?: number;
+      strategy?: string;
     }[];
   }[];
 }
@@ -213,6 +226,8 @@ export interface AppServices {
       durationMs: number | null;
       hasMidsceneReport: boolean;
       reportUrl: string | null;
+      vlCalls?: number;
+      stepBackendCounts?: StepBackendCounts;
       stats: {
         total: number;
         passed: number;
@@ -512,6 +527,7 @@ export function createAppServices(ctx: AppContext): AppServices {
             hasMidscene || r.reportSummaryPath
               ? `/api/runs/${r.id}/report`
               : null,
+          ...execCountsFromSummary(summary),
           stats: summary
             ? {
                 total: summary.totalCases ?? 0,
@@ -560,21 +576,23 @@ export function createAppServices(ctx: AppContext): AppServices {
           status: c.status,
           statusLabel: statusLabelZh(c.status),
           errorMessage: c.errorMessage ?? fromSummary?.error ?? null,
-          reason:
+          reason: appendExecBackendHint(
             fromSummary?.reason ??
-            (c.status === "failed"
-              ? humanReason(
-                  c.caseName,
-                  c.errorMessage,
-                  failedStep
-                    ? {
-                        position: failedStep.position,
-                        stepType: failedStep.stepType,
-                        payload: failedPayload,
-                      }
-                    : null,
-                )
-              : null),
+              (c.status === "failed"
+                ? humanReason(
+                    c.caseName,
+                    c.errorMessage,
+                    failedStep
+                      ? {
+                          position: failedStep.position,
+                          stepType: failedStep.stepType,
+                          payload: failedPayload,
+                        }
+                      : null,
+                  )
+                : null),
+            failedPayload,
+          ),
           position: c.position,
           durationMs: durationBetween(c.startedAt, c.finishedAt),
           evidenceUrl: evidencePath
@@ -590,6 +608,7 @@ export function createAppServices(ctx: AppContext): AppServices {
             } catch {
               payload = {};
             }
+            const exec = execMetaFromPayload(payload);
             return {
               id: s.id,
               position: s.position,
@@ -604,6 +623,11 @@ export function createAppServices(ctx: AppContext): AppServices {
                 ? evidenceUrlFor(run.id, s.evidencePath)
                 : null,
               stepPayloadJson: s.stepPayloadJson,
+              ...(exec.backend ? { backend: exec.backend } : {}),
+              ...(exec.modelCalls !== undefined
+                ? { modelCalls: exec.modelCalls }
+                : {}),
+              ...(exec.strategy !== undefined ? { strategy: exec.strategy } : {}),
             };
           }),
         });
@@ -650,6 +674,7 @@ export function createAppServices(ctx: AppContext): AppServices {
             cases.filter((c) => c.status === "skipped").length,
         },
         driverMode: summary?.driverMode ?? null,
+        ...execCountsFromSummary(summary),
         cases: withSteps,
       };
     },
@@ -1507,6 +1532,8 @@ interface ParsedRunSummary {
   failedCases?: number;
   skippedCases?: number;
   driverMode?: string;
+  vlCalls?: number;
+  stepBackendCounts?: unknown;
   cases?: {
     caseId?: string | null;
     caseSlug?: string;
@@ -1519,6 +1546,20 @@ interface ParsedRunSummary {
   }[];
 }
 
+function execCountsFromSummary(summary: ParsedRunSummary | null): {
+  vlCalls?: number;
+  stepBackendCounts?: StepBackendCounts;
+} {
+  if (!summary) return {};
+  const stepBackendCounts = normalizeStepBackendCounts(
+    summary.stepBackendCounts,
+  );
+  return {
+    ...(typeof summary.vlCalls === "number" ? { vlCalls: summary.vlCalls } : {}),
+    ...(stepBackendCounts ? { stepBackendCounts } : {}),
+  };
+}
+
 function parseRunSummary(summaryJson: string | null): ParsedRunSummary | null {
   if (!summaryJson) return null;
   try {
@@ -1528,10 +1569,17 @@ function parseRunSummary(summaryJson: string | null): ParsedRunSummary | null {
   }
 }
 
-function stepSummaryText(
+export function stepSummaryText(
   stepType: string,
   payload: Record<string, unknown>,
 ): string {
+  const scroll = payload.scroll;
+  if (scroll && typeof scroll === "object" && !Array.isArray(scroll)) {
+    const until = (scroll as { until?: unknown }).until;
+    if (typeof until === "string" && until.trim()) {
+      return `滚动直到「${until.trim()}」`;
+    }
+  }
   if (typeof payload.act === "string") return payload.act;
   if (typeof payload.assert === "string") return payload.assert;
   if (typeof payload.instruction === "string") return payload.instruction;
@@ -1560,7 +1608,10 @@ function humanReason(
     const summary = failedStep.payload
       ? stepSummaryText(failedStep.stepType, failedStep.payload)
       : errorMessage || "未知错误";
-    return `步骤 ${failedStep.position + 1}（${stepTypeLabelZh(failedStep.stepType)}）失败：${String(summary).slice(0, 200)}`;
+    return appendExecBackendHint(
+      `步骤 ${failedStep.position + 1}（${stepTypeLabelZh(failedStep.stepType)}）失败：${String(summary).slice(0, 200)}`,
+      failedStep.payload,
+    );
   }
   return `${caseName} 失败：${(errorMessage ?? "未知错误").slice(0, 200)}`;
 }

@@ -4,6 +4,7 @@ import type {
   RunRepo,
   SettingsRepo,
   SuiteRepo,
+  UiExecBackend,
 } from "@baa/ports";
 import type { SessionStatus } from "@baa/schema";
 
@@ -31,6 +32,12 @@ export interface WorkbenchLatestCase {
   evidenceUrl?: string | null;
 }
 
+export interface StepBackendCounts {
+  playwright: number;
+  midscene: number;
+  playwright_then_midscene: number;
+}
+
 export interface WorkbenchLatestRun {
   id: string;
   status: string;
@@ -41,6 +48,8 @@ export interface WorkbenchLatestRun {
   targetType: string;
   targetId: string;
   driverMode?: string | null;
+  vlCalls?: number;
+  stepBackendCounts?: StepBackendCounts;
   stats: {
     total: number;
     passed: number;
@@ -140,8 +149,91 @@ function targetLabel(
   return "单用例";
 }
 
+function scrollUntilText(payload?: Record<string, unknown> | null): string | null {
+  if (!payload) return null;
+  const scroll = payload.scroll;
+  if (!scroll || typeof scroll !== "object" || Array.isArray(scroll)) {
+    return null;
+  }
+  const until = (scroll as { until?: unknown }).until;
+  if (typeof until !== "string" || !until.trim()) return null;
+  return `滚动直到「${until.trim()}」`;
+}
+
+export function execMetaFromPayload(
+  payload?: Record<string, unknown> | null,
+): {
+  backend?: UiExecBackend;
+  modelCalls?: number;
+  strategy?: string;
+} {
+  if (!payload) return {};
+  const raw = payload._exec;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const exec = raw as Record<string, unknown>;
+  const backend = exec.backend;
+  if (
+    backend !== "playwright" &&
+    backend !== "midscene" &&
+    backend !== "playwright_then_midscene"
+  ) {
+    return {};
+  }
+  const out: {
+    backend: UiExecBackend;
+    modelCalls?: number;
+    strategy?: string;
+  } = { backend };
+  if (typeof exec.modelCalls === "number" && Number.isFinite(exec.modelCalls)) {
+    out.modelCalls = exec.modelCalls;
+  }
+  if (typeof exec.strategy === "string") out.strategy = exec.strategy;
+  return out;
+}
+
+export function execBackendHint(backend?: UiExecBackend): string | null {
+  if (backend === "playwright") return "（本步 Playwright）";
+  if (backend === "midscene") return "（本步 Midscene）";
+  if (backend === "playwright_then_midscene") return "（本步先 PW 后 VL）";
+  return null;
+}
+
+export function appendExecBackendHint(
+  reason: string | null,
+  payload?: Record<string, unknown> | null,
+): string | null {
+  if (!reason) return reason;
+  const hint = execBackendHint(execMetaFromPayload(payload).backend);
+  if (!hint || reason.includes(hint)) return reason;
+  return `${reason}${hint}`;
+}
+
+export function normalizeStepBackendCounts(
+  raw: unknown,
+): StepBackendCounts | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec.playwright !== "number" &&
+    typeof rec.midscene !== "number" &&
+    typeof rec.playwright_then_midscene !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    playwright: typeof rec.playwright === "number" ? rec.playwright : 0,
+    midscene: typeof rec.midscene === "number" ? rec.midscene : 0,
+    playwright_then_midscene:
+      typeof rec.playwright_then_midscene === "number"
+        ? rec.playwright_then_midscene
+        : 0,
+  };
+}
+
 function stepSummary(payload?: Record<string, unknown>): string | null {
   if (!payload) return null;
+  const until = scrollUntilText(payload);
+  if (until) return until;
   for (const key of [
     "instruction",
     "act",
@@ -184,13 +276,16 @@ export function reasonV1(
     base = `${caseName} 失败：${(errorMessage ?? "未知错误").slice(0, 200)}。`;
   }
 
+  let text: string;
   if (opts?.hasEvidence) {
-    return `根据失败时截图与步骤结果：${base}可打开截图对照当前界面。`;
+    text = `根据失败时截图与步骤结果：${base}可打开截图对照当前界面。`;
+  } else {
+    const tails: string[] = [];
+    if (opts?.hasReport) tails.push("详见 Midscene 报告");
+    else tails.push("详见报告/截图");
+    text = `${base}${tails.join("；")}`;
   }
-  const tails: string[] = [];
-  if (opts?.hasReport) tails.push("详见 Midscene 报告");
-  else tails.push("详见报告/截图");
-  return `${base}${tails.join("；")}`;
+  return appendExecBackendHint(text, failedStep?.payload);
 }
 
 function toEvidenceUrl(
@@ -263,41 +358,76 @@ export async function buildWorkbench(
     const hasReport = Boolean(run.reportMidscenePath);
 
     // Prefer summary_json cases when available (Phase 3)
-    let fromSummary: WorkbenchLatestCase[] | null = null;
+    type ParsedLatestSummary = {
+      driverMode?: string;
+      vlCalls?: number;
+      stepBackendCounts?: unknown;
+      cases?: {
+        caseId?: string | null;
+        caseSlug?: string;
+        caseName?: string;
+        status?: string;
+        error?: string | null;
+        reason?: string | null;
+        durationMs?: number | null;
+        evidenceUrl?: string | null;
+        reportUrl?: string | null;
+        evidencePath?: string | null;
+      }[];
+    };
+    let parsedSummary: ParsedLatestSummary | null = null;
     if (run.summaryJson) {
       try {
-        const s = JSON.parse(run.summaryJson) as {
-          cases?: {
-            caseId?: string | null;
-            caseSlug?: string;
-            caseName?: string;
-            status?: string;
-            error?: string | null;
-            reason?: string | null;
-            durationMs?: number | null;
-            evidenceUrl?: string | null;
-            reportUrl?: string | null;
-            evidencePath?: string | null;
-          }[];
-        };
-        if (Array.isArray(s.cases) && s.cases.length > 0) {
-          fromSummary = s.cases.map((c) => ({
-            caseId: c.caseId ?? null,
-            name: c.caseName ?? c.caseSlug ?? "case",
-            slug: c.caseSlug ?? "",
-            status: c.status ?? "pending",
-            durationMs: c.durationMs ?? null,
-            error: c.error ?? null,
-            reason: c.reason ?? null,
-            reportUrl:
-              c.reportUrl ??
-              (hasReport ? `/api/runs/${run.id}/report` : null),
-            evidenceUrl:
-              c.evidenceUrl ?? toEvidenceUrl(run.id, c.evidencePath ?? null),
-          }));
-        }
+        parsedSummary = JSON.parse(run.summaryJson) as ParsedLatestSummary;
       } catch {
-        fromSummary = null;
+        parsedSummary = null;
+      }
+    }
+
+    let fromSummary: WorkbenchLatestCase[] | null = null;
+    if (
+      parsedSummary &&
+      Array.isArray(parsedSummary.cases) &&
+      parsedSummary.cases.length > 0
+    ) {
+      fromSummary = [];
+      for (const c of parsedSummary.cases) {
+        let payload: Record<string, unknown> | undefined;
+        if (c.status === "failed") {
+          const rc = runCases.find(
+            (row) =>
+              (c.caseId && row.caseId === c.caseId) ||
+              (c.caseSlug && row.caseSlug === c.caseSlug),
+          );
+          if (rc) {
+            const steps = await deps.runs.listRunSteps(rc.id);
+            const failedStep = steps.find((s) => s.status === "failed");
+            if (failedStep?.stepPayloadJson) {
+              try {
+                payload = JSON.parse(failedStep.stepPayloadJson) as Record<
+                  string,
+                  unknown
+                >;
+              } catch {
+                payload = undefined;
+              }
+            }
+          }
+        }
+        fromSummary.push({
+          caseId: c.caseId ?? null,
+          name: c.caseName ?? c.caseSlug ?? "case",
+          slug: c.caseSlug ?? "",
+          status: c.status ?? "pending",
+          durationMs: c.durationMs ?? null,
+          error: c.error ?? null,
+          reason: appendExecBackendHint(c.reason ?? null, payload),
+          reportUrl:
+            c.reportUrl ??
+            (hasReport ? `/api/runs/${run.id}/report` : null),
+          evidenceUrl:
+            c.evidenceUrl ?? toEvidenceUrl(run.id, c.evidencePath ?? null),
+        });
       }
     }
 
@@ -358,15 +488,9 @@ export async function buildWorkbench(
     const running = runCases.find((c) => c.status === "running");
     runningCaseId = running?.caseId ?? null;
 
-    let driverModeFromSummary: string | null = null;
-    if (run.summaryJson) {
-      try {
-        const s = JSON.parse(run.summaryJson) as { driverMode?: string };
-        driverModeFromSummary = s.driverMode ?? null;
-      } catch {
-        /* ignore */
-      }
-    }
+    const stepBackendCounts = normalizeStepBackendCounts(
+      parsedSummary?.stepBackendCounts,
+    );
 
     latestRun = {
       id: run.id,
@@ -382,7 +506,11 @@ export async function buildWorkbench(
       ),
       targetType: run.targetType,
       targetId: run.targetId,
-      driverMode: driverModeFromSummary,
+      driverMode: parsedSummary?.driverMode ?? null,
+      ...(typeof parsedSummary?.vlCalls === "number"
+        ? { vlCalls: parsedSummary.vlCalls }
+        : {}),
+      ...(stepBackendCounts ? { stepBackendCounts } : {}),
       stats: {
         total: runCases.length,
         passed: runCases.filter((c) => c.status === "passed").length,

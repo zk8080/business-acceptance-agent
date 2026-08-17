@@ -2,13 +2,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   CaseRepo,
   JobRepo,
+  RunCaseRecord,
+  RunRecord,
   RunRepo,
+  RunStepRecord,
   SettingsRepo,
   SuiteRepo,
 } from "@baa/ports";
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
-import { createAppServices, type AppContext } from "./services.js";
+import {
+  createAppServices,
+  stepSummaryText,
+  type AppContext,
+} from "./services.js";
 
 function memorySettings(init: Record<string, string> = {}): SettingsRepo {
   const map = new Map(Object.entries(init));
@@ -81,7 +88,7 @@ function unusedRepos(): {
   };
 }
 
-function makeServices(settings: SettingsRepo) {
+function makeServices(settings: SettingsRepo, overrides?: Partial<AppContext>) {
   const browser = {
     attach: async () => {},
     listPages: async () => [],
@@ -114,8 +121,80 @@ function makeServices(settings: SettingsRepo) {
       model: null,
       complete: async () => "",
     }),
+    ...overrides,
   };
   return createAppServices(ctx);
+}
+
+function memoryRuns(opts: {
+  run?: Partial<RunRecord>;
+  runCase?: Partial<RunCaseRecord>;
+  steps: Array<Partial<RunStepRecord> & { id: string; stepPayloadJson: string }>;
+}): RunRepo {
+  const run: RunRecord = {
+    id: "run1",
+    jobId: "job1",
+    trigger: "web",
+    targetType: "case",
+    targetId: "c1",
+    targetSnapshotJson: JSON.stringify({ name: "demo" }),
+    status: "failed",
+    onCaseFail: "continue",
+    sessionMetaJson: null,
+    summaryJson: null,
+    artifactsPath: null,
+    reportSummaryPath: null,
+    reportMidscenePath: null,
+    startedAt: "2026-01-01T00:00:00.000Z",
+    finishedAt: "2026-01-01T00:00:01.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...opts.run,
+  };
+  const runCase: RunCaseRecord = {
+    id: "rc1",
+    runId: run.id,
+    caseId: "c1",
+    caseSlug: "demo",
+    caseName: "demo",
+    caseYamlSnapshot: "",
+    position: 0,
+    status: "failed",
+    errorMessage: "boom",
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    ...opts.runCase,
+  };
+  const steps: RunStepRecord[] = opts.steps.map((s, i) => ({
+    runCaseId: runCase.id,
+    position: i,
+    stepType: "scroll",
+    status: "failed",
+    errorMessage: "boom",
+    evidencePath: null,
+    durationMs: 10,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    ...s,
+  }));
+  const unused = unusedRepos().runs;
+  return {
+    ...unused,
+    async get(id) {
+      return id === run.id ? run : null;
+    },
+    async list() {
+      return [run];
+    },
+    async listRunCases(runId) {
+      return runId === run.id ? [runCase] : [];
+    },
+    async listRunSteps(runCaseId) {
+      return runCaseId === runCase.id ? steps : [];
+    },
+    async listCaseHistory() {
+      return [];
+    },
+  };
 }
 
 describe("ui_exec_policy settings", () => {
@@ -174,5 +253,91 @@ describe("ui_exec_policy settings", () => {
       svc.updateSettings({ clear_ui_exec_policy: true }),
     ).resolves.toMatchObject({ ui_exec_policy_set: false });
     await expect(svc.updateSettings({})).rejects.toBeInstanceOf(DomainError);
+  });
+});
+
+describe("stepSummaryText", () => {
+  it("expands nested scroll.until", () => {
+    expect(
+      stepSummaryText("scroll", {
+        scroll: { target: "弹窗表单区域", until: "合同编号" },
+      }),
+    ).toBe("滚动直到「合同编号」");
+  });
+
+  it("falls back to 滚动 when until is missing", () => {
+    expect(
+      stepSummaryText("scroll", { scroll: { target: "弹窗表单区域" } }),
+    ).toBe("滚动");
+  });
+});
+
+describe("getRun exec projection", () => {
+  it("omits backend fields when payload has no _exec", async () => {
+    const svc = makeServices(memorySettings(), {
+      runs: memoryRuns({
+        steps: [
+          {
+            id: "st1",
+            stepType: "scroll",
+            stepPayloadJson: JSON.stringify({
+              scroll: { target: "弹窗", until: "合同编号" },
+            }),
+          },
+        ],
+      }),
+    });
+    const detail = await svc.getRun("run1");
+    const step = detail.cases[0]!.steps[0]!;
+    expect(step.summary).toBe("滚动直到「合同编号」");
+    expect(step.backend).toBeUndefined();
+    expect(step.modelCalls).toBeUndefined();
+    expect(step.strategy).toBeUndefined();
+    expect(detail.vlCalls).toBeUndefined();
+    expect(detail.stepBackendCounts).toBeUndefined();
+  });
+
+  it("projects _exec onto the step and does not invent midscene", async () => {
+    const svc = makeServices(memorySettings(), {
+      runs: memoryRuns({
+        run: {
+          summaryJson: JSON.stringify({
+            vlCalls: 0,
+            stepBackendCounts: {
+              playwright: 1,
+              midscene: 0,
+              playwright_then_midscene: 0,
+            },
+          }),
+        },
+        steps: [
+          {
+            id: "st1",
+            stepType: "scroll",
+            status: "passed",
+            errorMessage: null,
+            stepPayloadJson: JSON.stringify({
+              scroll: { until: "合同编号" },
+              _exec: {
+                backend: "playwright",
+                modelCalls: 0,
+                strategy: "already-visible",
+              },
+            }),
+          },
+        ],
+      }),
+    });
+    const detail = await svc.getRun("run1");
+    const step = detail.cases[0]!.steps[0]!;
+    expect(step.backend).toBe("playwright");
+    expect(step.modelCalls).toBe(0);
+    expect(step.strategy).toBe("already-visible");
+    expect(detail.vlCalls).toBe(0);
+    expect(detail.stepBackendCounts).toEqual({
+      playwright: 1,
+      midscene: 0,
+      playwright_then_midscene: 0,
+    });
   });
 });

@@ -25,6 +25,17 @@ export class BaaApiError extends Error {
   }
 }
 
+export type UiExecBackend =
+  | "playwright"
+  | "midscene"
+  | "playwright_then_midscene";
+
+export interface StepBackendCounts {
+  playwright: number;
+  midscene: number;
+  playwright_then_midscene: number;
+}
+
 export function createClient(options: BaaClientOptions) {
   const baseUrl = options.baseUrl.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -136,6 +147,8 @@ export function createClient(options: BaaClientOptions) {
         targetType: string;
         targetId: string;
         driverMode?: string | null;
+        vlCalls?: number;
+        stepBackendCounts?: StepBackendCounts;
         stats: {
           total: number;
           passed: number;
@@ -245,7 +258,19 @@ export function createClient(options: BaaClientOptions) {
     listRuns(): Promise<{ items: unknown[] }> {
       return request("/api/runs");
     },
-    getRun(id: string): Promise<Record<string, unknown>> {
+    getRun(id: string): Promise<
+      Record<string, unknown> & {
+        vlCalls?: number;
+        stepBackendCounts?: StepBackendCounts;
+        cases?: {
+          steps?: {
+            backend?: UiExecBackend;
+            modelCalls?: number;
+            strategy?: string;
+          }[];
+        }[];
+      }
+    > {
       return request(`/api/runs/${encodeURIComponent(id)}`);
     },
     createRun(

@@ -631,9 +631,29 @@ textarea {
 }
 
 .runs-step-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
   font-size: 0.75rem;
   font-weight: 650;
   color: var(--ink-2);
+}
+
+.badge.backend {
+  font-size: 0.66rem;
+  padding: 0.06rem 0.38rem;
+}
+
+.runs-item-exec,
+.wb-exec-counts,
+.runs-exec-counts {
+  font-variant-numeric: tabular-nums;
+}
+
+.report-none {
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .runs-step-summary {

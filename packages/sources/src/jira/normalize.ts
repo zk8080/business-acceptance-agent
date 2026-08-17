@@ -3,6 +3,7 @@ import {
   formToCaseYaml,
   isEmptyExpected,
   looksLikePrecondition,
+  looksLikeScrollAction,
   promoteScrollSteps,
   type CaseFormModel,
   type CaseFormStep,
@@ -144,7 +145,12 @@ export function normalizeJiraIssue(
       action,
       expected: isEmptyExpected(expected) ? "" : expected,
     });
-    if (isEmptyExpected(expected) && action && !looksLikePrecondition(action)) {
+    if (
+      isEmptyExpected(expected) &&
+      action &&
+      !looksLikePrecondition(action) &&
+      !looksLikeScrollAction(action)
+    ) {
       warnings.push(`步骤「${action.slice(0, 20)}」没有期望结果，将只生成操作步`);
     }
   }

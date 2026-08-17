@@ -118,6 +118,7 @@ describe("normalizeJiraIssue", () => {
     expect(yaml).toContain("scroll:");
     expect(yaml).toMatch(/until:\s*合同编号/);
     expect(yaml).not.toMatch(/act:.*滚动直到/);
-    expect(n.warnings.some((w) => w.includes("滚动"))).toBe(true);
+    expect(n.warnings.some((w) => /已识别为滚动步骤/.test(w))).toBe(true);
+    expect(n.warnings.some((w) => w.includes("没有期望结果"))).toBe(false);
   });
 });

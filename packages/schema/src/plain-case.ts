@@ -183,7 +183,6 @@ export function parseScrollHint(
   }
 
   let scrollDistance: number | "" = "";
-  // Bare numbers / 「步骤 2」 are not px; only explicit 400px / 400像素.
   const dist = t.match(/(\d+)\s*(?:px|像素点|像素)/i);
   if (dist?.[1]) {
     const n = Number(dist[1]);
@@ -451,7 +450,6 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
             ? Number(distanceRaw)
             : undefined;
       const scrollType = row.scrollType ?? "singleAction";
-      // until is the success condition; do not force singleAction beside it
       const includeScrollType = !until || scrollType !== "singleAction";
       steps.push({
         scroll: {

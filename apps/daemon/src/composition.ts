@@ -20,7 +20,9 @@ import {
   StubUiDriver,
   isMidsceneConfigured,
   launchChromeWithCdp,
+  parseUiExecPolicy,
   resolveMidsceneConfig,
+  STAGE_DEFAULT,
 } from "@baa/drivers";
 import {
   createOpenAICompatibleClient,
@@ -95,13 +97,20 @@ export async function createDaemonContext(
 
     const runId = opts.runId ?? "adhoc";
     const runDir = path.join(config.artifactsDir, "runs", runId, "midscene");
+    const execPolicy = parseUiExecPolicy(
+      await repos.settings.get("ui_exec_policy"),
+      process.env,
+      STAGE_DEFAULT,
+    );
     const driver = new MidsceneUiDriver({
       getPage: () => session.getActivePage(),
       model: midCfg,
       runDir,
       reportFileName: `run-${runId}`,
+      execPolicy,
     });
 
+    console.log(`[baa] exec policy=${execPolicy}`);
     console.log(
       `[baa] ui driver=midscene model=${midCfg.model} family=${midCfg.family || "(unset)"} source=${midCfg.source} runDir=${runDir}`,
     );

@@ -1,3 +1,4 @@
+import type { UiStepExecMeta } from "@baa/ports";
 import {
   parseCaseYaml,
   stepPayloadOf,
@@ -14,6 +15,7 @@ export interface VerifyCaseStepEvent {
   status: "running" | "passed" | "failed";
   errorMessage?: string;
   durationMs?: number;
+  exec?: UiStepExecMeta;
 }
 
 export interface VerifyCaseResult {
@@ -118,6 +120,7 @@ export async function verifyCase(
         payload,
         status: "passed",
         durationMs: Date.now() - started,
+        exec: options.ui.getLastExec?.() ?? undefined,
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -128,6 +131,7 @@ export async function verifyCase(
         status: "failed",
         errorMessage,
         durationMs: Date.now() - started,
+        exec: options.ui.getLastExec?.() ?? undefined,
       });
       return {
         passed: false,

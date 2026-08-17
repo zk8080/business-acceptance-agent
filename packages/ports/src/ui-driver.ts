@@ -37,8 +37,18 @@ export interface ScrollParams {
     | "scrollToRight"
     | "scrollToLeft";
   distance?: number;
-  /** After scroll, wait until visible / true */
+  /** Until this text/field is visible in the scroll container. Preferred over distance/scrollType. */
   until?: string;
+}
+
+export type UiExecBackend = "playwright" | "midscene" | "playwright_then_midscene";
+
+export interface UiStepExecMeta {
+  backend: UiExecBackend;
+  /** Each aiAct/aiInput/aiAssert/aiWaitFor/aiScroll/aiLocate/aiString/aiClearInput counts as 1. */
+  modelCalls: number;
+  strategy?: string;
+  fallbackReason?: string;
 }
 
 export interface UiDriver {
@@ -57,4 +67,6 @@ export interface UiDriver {
   finalize?(): Promise<string | null>;
   /** Optional: path to Midscene (or other) HTML report if already known. */
   getReportPath?(): string | null;
+  /** Last completed (or thrown) public method's exec meta. Screenshot does not clobber. */
+  getLastExec?(): UiStepExecMeta | null;
 }

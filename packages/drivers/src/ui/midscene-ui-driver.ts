@@ -8,17 +8,20 @@ import type {
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiStepExecMeta,
   WaitParams,
 } from "@baa/ports";
 import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
 import { runAssertDom } from "./dom-assert.js";
+import type { UiExecPolicy } from "./exec-policy.js";
 
 export interface MidsceneUiDriverOptions {
   /** Active page from CdpAttachProvider after session_ready */
   getPage: () => Page | null;
   model: MidsceneConfig;
+  execPolicy?: UiExecPolicy;
   /**
    * Absolute path for Midscene run artifacts (reports under `<runDir>/report/`).
    * Maps to MIDSCENE_RUN_DIR for the agent lifetime.
@@ -58,6 +61,7 @@ export class MidsceneUiDriver implements UiDriver {
   private agent: PlaywrightAgent | null = null;
   private previousRunDir: string | undefined;
   private reportPath: string | null = null;
+  private lastExec: UiStepExecMeta | null = null;
   private readonly options: MidsceneUiDriverOptions;
 
   constructor(options: MidsceneUiDriverOptions) {
@@ -71,98 +75,173 @@ export class MidsceneUiDriver implements UiDriver {
     return this.findLatestReport();
   }
 
+  getLastExec(): UiStepExecMeta | null {
+    return this.lastExec;
+  }
+
   async act(instruction: string): Promise<void> {
-    const agent = await this.ensureAgent();
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiAct",
+    };
     try {
-      await agent.aiAct(instruction);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (/replann|replanningCycleLimit|REPLANNING_CYCLE_LIMIT/i.test(message)) {
-        throw new Error(
-          `${message}\n` +
-            `提示：单步 act 过复杂或控件难定位时会反复重规划。可 (1) 把 act 拆成更短的单动作；` +
-            `(2) 提高 MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT（当前默认 ${DEFAULT_REPLANNING_CYCLE_LIMIT}）。\n` +
-            `失败步骤文案：${instruction.slice(0, 200)}`,
-        );
+      const agent = await this.ensureAgent();
+      exec = { backend: "midscene", modelCalls: 1, strategy: "aiAct" };
+      try {
+        await agent.aiAct(instruction);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/replann|replanningCycleLimit|REPLANNING_CYCLE_LIMIT/i.test(message)) {
+          throw new Error(
+            `${message}\n` +
+              `提示：单步 act 过复杂或控件难定位时会反复重规划。可 (1) 把 act 拆成更短的单动作；` +
+              `(2) 提高 MIDSCENE_REPLANNING_CYCLE_LIMIT / BAA_MIDSCENE_REPLANNING_CYCLE_LIMIT（当前默认 ${DEFAULT_REPLANNING_CYCLE_LIMIT}）。\n` +
+              `失败步骤文案：${instruction.slice(0, 200)}`,
+          );
+        }
+        throw err;
       }
-      throw err;
+    } finally {
+      this.lastExec = exec;
     }
   }
 
   async input(params: InputParams): Promise<void> {
-    const agent = await this.ensureAgent();
-    const page = this.requirePage();
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiInput",
+    };
+    try {
+      const agent = await this.ensureAgent();
+      const page = this.requirePage();
 
-    // Empty text = clear field. Midscene aiInput('') is unreliable → DOM fallback.
-    if (params.text === "") {
-      await this.clearInputDom(page, agent, params.target);
-      return;
+      // Empty text = clear field. Midscene aiInput('') is unreliable → DOM fallback.
+      if (params.text === "") {
+        exec = await this.clearInputDom(page, agent, params.target);
+        return;
+      }
+
+      exec = { backend: "midscene", modelCalls: 1, strategy: "aiInput" };
+      await agent.aiInput(params.target, { value: params.text, mode: "replace" });
+    } finally {
+      this.lastExec = exec;
     }
-
-    await agent.aiInput(params.target, { value: params.text, mode: "replace" });
   }
 
   async assert(params: AssertParams): Promise<void> {
-    const agent = await this.ensureAgent();
-    await agent.aiAssert(params.instruction);
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiAssert",
+    };
+    try {
+      const agent = await this.ensureAgent();
+      exec = { backend: "midscene", modelCalls: 1, strategy: "aiAssert" };
+      await agent.aiAssert(params.instruction);
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async assertDom(params: AssertDomParams): Promise<void> {
-    const page = this.requirePage();
-    await runAssertDom(page, params);
+    let exec: UiStepExecMeta = { backend: "playwright", modelCalls: 0 };
+    try {
+      const page = this.requirePage();
+      await runAssertDom(page, params);
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async query(params: QueryParams): Promise<string | null> {
-    const agent = await this.ensureAgent();
-    const value = await agent.aiString(params.prompt);
-    if (value === undefined || value === null) return null;
-    const text = String(value).trim();
-    return text.length ? text : null;
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiString",
+    };
+    try {
+      const agent = await this.ensureAgent();
+      exec = { backend: "midscene", modelCalls: 1, strategy: "aiString" };
+      const value = await agent.aiString(params.prompt);
+      if (value === undefined || value === null) return null;
+      const text = String(value).trim();
+      return text.length ? text : null;
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async wait(params: WaitParams): Promise<void> {
-    if (params.for) {
-      const agent = await this.ensureAgent();
-      await agent.aiWaitFor(params.for, {
-        timeoutMs: params.ms && params.ms > 0 ? params.ms : 15_000,
-      });
-      return;
-    }
-    const ms = params.ms ?? 0;
-    if (ms > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(ms, 120_000)));
+    let exec: UiStepExecMeta = { backend: "playwright", modelCalls: 0 };
+    try {
+      if (params.for) {
+        const agent = await this.ensureAgent();
+        exec = { backend: "midscene", modelCalls: 1, strategy: "aiWaitFor" };
+        await agent.aiWaitFor(params.for, {
+          timeoutMs: params.ms && params.ms > 0 ? params.ms : 15_000,
+        });
+        return;
+      }
+      const ms = params.ms ?? 0;
+      if (ms > 0) {
+        await new Promise((r) => setTimeout(r, Math.min(ms, 120_000)));
+      }
+    } finally {
+      this.lastExec = exec;
     }
   }
 
   async scroll(params: ScrollParams): Promise<void> {
-    const agent = await this.ensureAgent();
-    const direction = params.direction ?? "down";
-    const scrollType = params.scrollType ?? "singleAction";
-    const locate = params.target?.trim() || undefined;
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 0,
+      strategy: "aiScroll",
+    };
+    try {
+      const agent = await this.ensureAgent();
+      const direction = params.direction ?? "down";
+      const scrollType = params.scrollType ?? "singleAction";
+      const locate = params.target?.trim() || undefined;
 
-    await agent.aiScroll(locate, {
-      direction,
-      scrollType,
-      distance: params.distance ?? null,
-    });
+      exec = { backend: "midscene", modelCalls: 1, strategy: "aiScroll" };
+      await agent.aiScroll(locate, {
+        direction,
+        scrollType,
+        distance: params.distance ?? null,
+      });
 
-    if (params.until?.trim()) {
-      await agent.aiWaitFor(params.until.trim(), { timeoutMs: 15_000 });
+      if (params.until?.trim()) {
+        exec = {
+          backend: "midscene",
+          modelCalls: 2,
+          strategy: "aiScroll+aiWaitFor",
+        };
+        await agent.aiWaitFor(params.until.trim(), { timeoutMs: 15_000 });
+      }
+    } finally {
+      this.lastExec = exec;
     }
   }
 
   async screenshot(label?: string): Promise<string | null> {
-    const page = this.requirePage();
-    fs.mkdirSync(this.options.runDir, { recursive: true });
-    const evidenceDir = path.join(this.options.runDir, "screenshots");
-    fs.mkdirSync(evidenceDir, { recursive: true });
-    const safe =
-      (label ?? "shot")
-        .replace(/[^\w.-]+/g, "_")
-        .slice(0, 64) || "shot";
-    const file = path.join(evidenceDir, `${Date.now()}-${safe}.png`);
-    await page.screenshot({ path: file, type: "png", fullPage: false });
-    return file;
+    const prev = this.lastExec;
+    try {
+      const page = this.requirePage();
+      fs.mkdirSync(this.options.runDir, { recursive: true });
+      const evidenceDir = path.join(this.options.runDir, "screenshots");
+      fs.mkdirSync(evidenceDir, { recursive: true });
+      const safe =
+        (label ?? "shot")
+          .replace(/[^\w.-]+/g, "_")
+          .slice(0, 64) || "shot";
+      const file = path.join(evidenceDir, `${Date.now()}-${safe}.png`);
+      await page.screenshot({ path: file, type: "png", fullPage: false });
+      return file;
+    } finally {
+      this.lastExec = prev;
+    }
   }
 
   /**
@@ -269,7 +348,12 @@ export class MidsceneUiDriver implements UiDriver {
     page: Page,
     agent: PlaywrightAgent,
     target: string,
-  ): Promise<void> {
+  ): Promise<UiStepExecMeta> {
+    let exec: UiStepExecMeta = {
+      backend: "midscene",
+      modelCalls: 1,
+      strategy: "aiLocate",
+    };
     try {
       const locate = await agent.aiLocate(target);
       const [x, y] = locate.center;
@@ -291,9 +375,16 @@ export class MidsceneUiDriver implements UiDriver {
       await page.keyboard.press("KeyA");
       await page.keyboard.up(mod);
       await page.keyboard.press("Backspace");
+      return exec;
     } catch {
+      exec = {
+        backend: "midscene",
+        modelCalls: 2,
+        strategy: "aiLocate+aiClearInput",
+      };
       try {
         await agent.aiClearInput(target);
+        return exec;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(`清空输入失败（target=${target}）: ${message}`);

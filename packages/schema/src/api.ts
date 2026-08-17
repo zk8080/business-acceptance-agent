@@ -42,6 +42,10 @@ export const UpdateSettingsSchema = z.object({
    * stub = fail act/assert (scaffold).
    */
   ui_driver_mode: z.enum(["midscene", "stub", "noop"]).optional(),
+  ui_exec_policy: z
+    .union([z.enum(["playwright_first", "midscene_only"]), z.literal("")])
+    .optional(),
+  clear_ui_exec_policy: z.boolean().optional(),
   /** OpenAI-compatible generator — stored in local SQLite; empty api key clears stored key */
   generator_base_url: z.string().optional(),
   generator_api_key: z.string().optional(),

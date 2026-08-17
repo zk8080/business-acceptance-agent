@@ -288,6 +288,14 @@ export async function runExecuteJob(
 
   console.log(`[baa] execute run=${run.id} driver=${ui.driverMode}`);
 
+  const execPolicy = resolveExecPolicy(await deps.settings.get("ui_exec_policy"));
+  const stepBackendCounts = {
+    playwright: 0,
+    midscene: 0,
+    playwright_then_midscene: 0,
+  };
+  let vlCalls = 0;
+
   let suiteResult;
   try {
     suiteResult = await verifySuite({
@@ -358,12 +366,26 @@ export async function runExecuteJob(
           }
         }
 
+        if (event.exec) {
+          stepBackendCounts[event.exec.backend] += 1;
+          vlCalls += event.exec.modelCalls;
+          console.log(
+            `[baa] step case=${caseIndex} pos=${event.position} type=${event.stepType} backend=${event.exec.backend} modelCalls=${event.exec.modelCalls} strategy=${event.exec.strategy ?? ""}`,
+          );
+        }
+
+        const payload = {
+          ...event.payload,
+          ...(event.exec ? { _exec: event.exec } : {}),
+        };
+
         await deps.runs.updateRunStep(stepId, {
           status: event.status,
           errorMessage: event.errorMessage ?? null,
           durationMs: event.durationMs ?? null,
           evidencePath,
           finishedAt: nowIso(),
+          stepPayloadJson: JSON.stringify(payload),
         });
       },
     });
@@ -481,6 +503,9 @@ export async function runExecuteJob(
     cases: caseSummaries,
     driverMode: ui.driverMode,
     reportMidscenePath,
+    execPolicy,
+    vlCalls,
+    stepBackendCounts,
   };
 
   const { artifactsPath, reportSummaryPath } = writeRunJson(
@@ -516,6 +541,14 @@ export async function runExecuteJob(
     }),
     finishedAt: nowIso(),
   });
+}
+
+function resolveExecPolicy(
+  stored: string | null | undefined,
+): "playwright_first" | "midscene_only" {
+  const raw = (stored ?? "").trim() || (process.env.BAA_UI_EXEC_POLICY ?? "").trim();
+  if (raw === "playwright_first" || raw === "midscene_only") return raw;
+  return "midscene_only";
 }
 
 /** Strip artifacts prefix so file API path is relative to the run folder. */

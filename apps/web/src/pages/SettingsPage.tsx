@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 
 type UiDriverMode = "midscene" | "noop" | "stub";
+type UiExecPolicySelect = "follow_default" | "playwright_first" | "midscene_only";
 type SettingsTab = "session" | "midscene" | "generator" | "jira";
 
 const TABS: { id: SettingsTab; label: string; desc: string }[] = [
@@ -41,6 +42,8 @@ export function SettingsPage() {
   const [titleIncludes, setTitleIncludes] = useState("");
   const [onCaseFail, setOnCaseFail] = useState<"continue" | "stop">("continue");
   const [uiDriverMode, setUiDriverMode] = useState<UiDriverMode>("midscene");
+  const [uiExecPolicy, setUiExecPolicy] =
+    useState<UiExecPolicySelect>("follow_default");
   const [appDisplayName, setAppDisplayName] = useState("业务验收");
 
   const [generatorBaseUrl, setGeneratorBaseUrl] = useState(
@@ -107,6 +110,17 @@ export function SettingsPage() {
           s.ui_driver_mode === "stub"
         ) {
           setUiDriverMode(s.ui_driver_mode);
+        }
+        if (
+          s.ui_exec_policy_set === false ||
+          s.ui_exec_policy_stored === ""
+        ) {
+          setUiExecPolicy("follow_default");
+        } else if (
+          s.ui_exec_policy_stored === "playwright_first" ||
+          s.ui_exec_policy_stored === "midscene_only"
+        ) {
+          setUiExecPolicy(s.ui_exec_policy_stored);
         }
         if (typeof s.app_display_name === "string" && s.app_display_name) {
           setAppDisplayName(s.app_display_name);
@@ -206,6 +220,8 @@ export function SettingsPage() {
           },
           on_case_fail_default: onCaseFail,
           ui_driver_mode: uiDriverMode,
+          ui_exec_policy:
+            uiExecPolicy === "follow_default" ? "" : uiExecPolicy,
           app_display_name: appDisplayName.trim() || "业务验收",
           smoke_suite_id: smokeSuiteId || "",
           full_suite_id: fullSuiteId || "",
@@ -439,6 +455,25 @@ export function SettingsPage() {
                   </select>
                 </Field>
               </div>
+
+              <Field label="执行策略">
+                <select
+                  value={uiExecPolicy}
+                  onChange={(e) =>
+                    setUiExecPolicy(e.target.value as UiExecPolicySelect)
+                  }
+                >
+                  <option value="follow_default">
+                    跟随产品默认（当前：全部 Midscene）
+                  </option>
+                  <option value="playwright_first">
+                    滚动步骤优先 Playwright（实验）
+                  </option>
+                  <option value="midscene_only">
+                    全部走 Midscene（锁定旧路径）
+                  </option>
+                </select>
+              </Field>
 
               {uiDriverMode === "noop" ? (
                 <p className="settings-warn">

@@ -788,6 +788,7 @@ export function createAppServices(ctx: AppContext): AppServices {
         app_display_name: all.app_display_name || "业务验收",
         smoke_suite_id: all.smoke_suite_id ?? null,
         full_suite_id: all.full_suite_id ?? null,
+        ...uiExecPolicyPublic(all.ui_exec_policy),
       };
     },
 
@@ -860,7 +861,9 @@ export function createAppServices(ctx: AppContext): AppServices {
         input.jira_field_priority !== undefined ||
         input.jira_field_suite !== undefined ||
         input.jira_field_precondition !== undefined ||
-        input.jira_test_issue_type_name !== undefined;
+        input.jira_test_issue_type_name !== undefined ||
+        input.ui_exec_policy !== undefined ||
+        input.clear_ui_exec_policy !== undefined;
       if (!hasAny) {
         throw new DomainError(
           ErrorCode.VALIDATION_FAILED,
@@ -992,6 +995,11 @@ export function createAppServices(ctx: AppContext): AppServices {
           input.jira_test_issue_type_name.trim(),
         );
       }
+      if (input.clear_ui_exec_policy === true || input.ui_exec_policy === "") {
+        await ctx.settings.set("ui_exec_policy", "");
+      } else if (input.ui_exec_policy !== undefined) {
+        await ctx.settings.set("ui_exec_policy", input.ui_exec_policy);
+      }
       return this.getSettingsPublic();
     },
 
@@ -1005,6 +1013,29 @@ export function createAppServices(ctx: AppContext): AppServices {
         getSessionStatus: () => this.getSessionStatus(),
       });
     },
+  };
+}
+
+function resolveUiExecPolicy(
+  stored: string | null | undefined,
+): "playwright_first" | "midscene_only" {
+  const raw = (stored ?? "").trim() || (process.env.BAA_UI_EXEC_POLICY ?? "").trim();
+  if (raw === "playwright_first" || raw === "midscene_only") return raw;
+  return "midscene_only";
+}
+
+function uiExecPolicyPublic(storedRaw: string | undefined): {
+  ui_exec_policy: "playwright_first" | "midscene_only";
+  ui_exec_policy_set: boolean;
+  ui_exec_policy_stored: "" | "playwright_first" | "midscene_only";
+} {
+  const stored = (storedRaw ?? "").trim();
+  const set = stored.length > 0;
+  return {
+    ui_exec_policy: resolveUiExecPolicy(storedRaw),
+    ui_exec_policy_set: set,
+    ui_exec_policy_stored:
+      stored === "playwright_first" || stored === "midscene_only" ? stored : "",
   };
 }
 

@@ -295,7 +295,7 @@ export function createSqliteRunRepo(db: SqliteDb): RunRepo {
       db.prepare(
         `UPDATE run_steps SET
           status = ?, error_message = ?, evidence_path = ?, duration_ms = ?,
-          started_at = ?, finished_at = ?
+          started_at = ?, finished_at = ?, step_payload_json = ?
          WHERE id = ?`,
       ).run(
         fields.status ?? current.status,
@@ -310,6 +310,9 @@ export function createSqliteRunRepo(db: SqliteDb): RunRepo {
         fields.finishedAt !== undefined
           ? fields.finishedAt
           : current.finishedAt,
+        fields.stepPayloadJson !== undefined
+          ? fields.stepPayloadJson
+          : current.stepPayloadJson,
         id,
       );
       const next = db.prepare(`SELECT * FROM run_steps WHERE id = ?`).get(id) as RunStepRow;

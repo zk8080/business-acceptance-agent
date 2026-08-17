@@ -117,6 +117,7 @@ export interface RunRepo {
         | "durationMs"
         | "startedAt"
         | "finishedAt"
+        | "stepPayloadJson"
       >
     >,
   ): Promise<RunStepRecord>;

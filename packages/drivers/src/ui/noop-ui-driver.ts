@@ -5,8 +5,15 @@ import type {
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiStepExecMeta,
   WaitParams,
 } from "@baa/ports";
+
+const NOOP_EXEC: UiStepExecMeta = {
+  backend: "playwright",
+  modelCalls: 0,
+  strategy: "noop",
+};
 
 /**
  * Development / pipeline driver: steps succeed without real UI.
@@ -14,46 +21,91 @@ import type {
  */
 export class NoopUiDriver implements UiDriver {
   readonly log: string[] = [];
+  private lastExec: UiStepExecMeta | null = null;
+
+  getLastExec(): UiStepExecMeta | null {
+    return this.lastExec;
+  }
 
   async act(instruction: string): Promise<void> {
-    this.log.push(`act:${instruction}`);
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(`act:${instruction}`);
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async input(params: InputParams): Promise<void> {
-    this.log.push(`input:${params.target}=${params.text}`);
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(`input:${params.target}=${params.text}`);
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async assert(params: AssertParams): Promise<void> {
-    this.log.push(`assert:${params.instruction}`);
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(`assert:${params.instruction}`);
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async assertDom(params: AssertDomParams): Promise<void> {
-    this.log.push(
-      `assertDom:${params.scope ?? ""}:show=${(params.mustShow ?? []).join(",")}:hide=${(params.mustHide ?? []).join(",")}`,
-    );
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(
+        `assertDom:${params.scope ?? ""}:show=${(params.mustShow ?? []).join(",")}:hide=${(params.mustHide ?? []).join(",")}`,
+      );
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async query(params: QueryParams): Promise<string | null> {
-    this.log.push(`query:${params.name}`);
-    return `noop-${params.name}`;
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(`query:${params.name}`);
+      return `noop-${params.name}`;
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async wait(params: WaitParams): Promise<void> {
-    const ms = params.ms ?? 0;
-    if (ms > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(ms, 5_000)));
+    const exec = { ...NOOP_EXEC };
+    try {
+      const ms = params.ms ?? 0;
+      if (ms > 0) {
+        await new Promise((r) => setTimeout(r, Math.min(ms, 5_000)));
+      }
+      this.log.push(`wait:${JSON.stringify(params)}`);
+    } finally {
+      this.lastExec = exec;
     }
-    this.log.push(`wait:${JSON.stringify(params)}`);
   }
 
   async scroll(params: ScrollParams): Promise<void> {
-    this.log.push(
-      `scroll:${params.target ?? ""}:${params.direction ?? "down"}:${params.until ?? ""}`,
-    );
+    const exec = { ...NOOP_EXEC };
+    try {
+      this.log.push(
+        `scroll:${params.target ?? ""}:${params.direction ?? "down"}:${params.until ?? ""}`,
+      );
+    } finally {
+      this.lastExec = exec;
+    }
   }
 
   async screenshot(label?: string): Promise<string | null> {
-    this.log.push(`screenshot:${label ?? ""}`);
-    return null;
+    const prev = this.lastExec;
+    try {
+      this.log.push(`screenshot:${label ?? ""}`);
+      return null;
+    } finally {
+      this.lastExec = prev;
+    }
   }
 }

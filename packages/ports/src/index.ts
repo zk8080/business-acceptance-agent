@@ -42,5 +42,7 @@ export type {
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiExecBackend,
+  UiStepExecMeta,
   WaitParams,
 } from "./ui-driver.js";

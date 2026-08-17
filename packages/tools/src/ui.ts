@@ -5,6 +5,7 @@ import type {
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiStepExecMeta,
   WaitParams,
 } from "@baa/ports";
 
@@ -22,6 +23,7 @@ export interface UiTools {
   getReportPath(): string | null;
   /** Resolved driver mode label for logs / workbench. */
   readonly driverMode: string;
+  getLastExec?(): UiStepExecMeta | null;
 }
 
 export function createUiTools(
@@ -43,5 +45,6 @@ export function createUiTools(
       return driver.getReportPath?.() ?? null;
     },
     getReportPath: () => driver.getReportPath?.() ?? null,
+    getLastExec: () => driver.getLastExec?.() ?? null,
   };
 }

@@ -8,6 +8,7 @@ import type {
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiExecPolicy,
   UiStepExecMeta,
   WaitParams,
 } from "@baa/ports";
@@ -15,7 +16,6 @@ import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
 import { runAssertDom } from "./dom-assert.js";
-import type { UiExecPolicy } from "./exec-policy.js";
 
 export interface MidsceneUiDriverOptions {
   /** Active page from CdpAttachProvider after session_ready */
@@ -108,10 +108,8 @@ export class MidsceneUiDriver implements UiDriver {
   }
 
   async input(params: InputParams): Promise<void> {
-    let exec: UiStepExecMeta = {
-      backend: "midscene",
-      modelCalls: 0,
-      strategy: "aiInput",
+    const holder: { exec: UiStepExecMeta } = {
+      exec: { backend: "midscene", modelCalls: 0, strategy: "aiInput" },
     };
     try {
       const agent = await this.ensureAgent();
@@ -119,14 +117,14 @@ export class MidsceneUiDriver implements UiDriver {
 
       // Empty text = clear field. Midscene aiInput('') is unreliable → DOM fallback.
       if (params.text === "") {
-        exec = await this.clearInputDom(page, agent, params.target);
+        await this.clearInputDom(page, agent, params.target, holder);
         return;
       }
 
-      exec = { backend: "midscene", modelCalls: 1, strategy: "aiInput" };
+      holder.exec = { backend: "midscene", modelCalls: 1, strategy: "aiInput" };
       await agent.aiInput(params.target, { value: params.text, mode: "replace" });
     } finally {
-      this.lastExec = exec;
+      this.lastExec = holder.exec;
     }
   }
 
@@ -174,7 +172,9 @@ export class MidsceneUiDriver implements UiDriver {
   }
 
   async wait(params: WaitParams): Promise<void> {
-    let exec: UiStepExecMeta = { backend: "playwright", modelCalls: 0 };
+    let exec: UiStepExecMeta = params.for
+      ? { backend: "midscene", modelCalls: 0, strategy: "aiWaitFor" }
+      : { backend: "playwright", modelCalls: 0 };
     try {
       if (params.for) {
         const agent = await this.ensureAgent();
@@ -270,7 +270,7 @@ export class MidsceneUiDriver implements UiDriver {
     return this.reportPath;
   }
 
-  private async ensureAgent(): Promise<PlaywrightAgent> {
+  protected async ensureAgent(): Promise<PlaywrightAgent> {
     if (this.agent && !this.agent.destroyed) {
       return this.agent;
     }
@@ -348,8 +348,9 @@ export class MidsceneUiDriver implements UiDriver {
     page: Page,
     agent: PlaywrightAgent,
     target: string,
-  ): Promise<UiStepExecMeta> {
-    let exec: UiStepExecMeta = {
+    holder: { exec: UiStepExecMeta },
+  ): Promise<void> {
+    holder.exec = {
       backend: "midscene",
       modelCalls: 1,
       strategy: "aiLocate",
@@ -375,16 +376,14 @@ export class MidsceneUiDriver implements UiDriver {
       await page.keyboard.press("KeyA");
       await page.keyboard.up(mod);
       await page.keyboard.press("Backspace");
-      return exec;
     } catch {
-      exec = {
+      holder.exec = {
         backend: "midscene",
         modelCalls: 2,
         strategy: "aiLocate+aiClearInput",
       };
       try {
         await agent.aiClearInput(target);
-        return exec;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(`清空输入失败（target=${target}）: ${message}`);

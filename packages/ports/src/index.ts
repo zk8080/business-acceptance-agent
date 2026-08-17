@@ -46,3 +46,5 @@ export type {
   UiStepExecMeta,
   WaitParams,
 } from "./ui-driver.js";
+export { parseUiExecPolicy, STAGE_DEFAULT } from "./exec-policy.js";
+export type { UiExecPolicy } from "./exec-policy.js";

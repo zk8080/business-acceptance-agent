@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ulid } from "ulid";
-import type {
-  CaseRepo,
-  JobRepo,
-  RunRepo,
-  SettingsRepo,
-  SuiteRepo,
+import {
+  parseUiExecPolicy,
+  type CaseRepo,
+  type JobRepo,
+  type RunRepo,
+  type SettingsRepo,
+  type SuiteRepo,
 } from "@baa/ports";
 import { parseCaseYaml } from "@baa/schema";
 import { sessionReady, verifySuite } from "@baa/skills";
@@ -288,7 +289,7 @@ export async function runExecuteJob(
 
   console.log(`[baa] execute run=${run.id} driver=${ui.driverMode}`);
 
-  const execPolicy = resolveExecPolicy(await deps.settings.get("ui_exec_policy"));
+  const execPolicy = parseUiExecPolicy(await deps.settings.get("ui_exec_policy"));
   const stepBackendCounts = {
     playwright: 0,
     midscene: 0,
@@ -541,14 +542,6 @@ export async function runExecuteJob(
     }),
     finishedAt: nowIso(),
   });
-}
-
-function resolveExecPolicy(
-  stored: string | null | undefined,
-): "playwright_first" | "midscene_only" {
-  const raw = (stored ?? "").trim() || (process.env.BAA_UI_EXEC_POLICY ?? "").trim();
-  if (raw === "playwright_first" || raw === "midscene_only") return raw;
-  return "midscene_only";
 }
 
 /** Strip artifacts prefix so file API path is relative to the run folder. */

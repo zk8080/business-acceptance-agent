@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { ulid } from "ulid";
-import type {
-  CaseRecord,
-  CaseRepo,
-  JobRepo,
-  RunRepo,
-  SettingsRepo,
-  SuiteRepo,
+import {
+  parseUiExecPolicy,
+  type CaseRecord,
+  type CaseRepo,
+  type JobRepo,
+  type RunRepo,
+  type SettingsRepo,
+  type SuiteRepo,
 } from "@baa/ports";
 import {
   ErrorCode,
@@ -1016,14 +1017,6 @@ export function createAppServices(ctx: AppContext): AppServices {
   };
 }
 
-function resolveUiExecPolicy(
-  stored: string | null | undefined,
-): "playwright_first" | "midscene_only" {
-  const raw = (stored ?? "").trim() || (process.env.BAA_UI_EXEC_POLICY ?? "").trim();
-  if (raw === "playwright_first" || raw === "midscene_only") return raw;
-  return "midscene_only";
-}
-
 function uiExecPolicyPublic(storedRaw: string | undefined): {
   ui_exec_policy: "playwright_first" | "midscene_only";
   ui_exec_policy_set: boolean;
@@ -1032,7 +1025,7 @@ function uiExecPolicyPublic(storedRaw: string | undefined): {
   const stored = (storedRaw ?? "").trim();
   const set = stored.length > 0;
   return {
-    ui_exec_policy: resolveUiExecPolicy(storedRaw),
+    ui_exec_policy: parseUiExecPolicy(storedRaw),
     ui_exec_policy_set: set,
     ui_exec_policy_stored:
       stored === "playwright_first" || stored === "midscene_only" ? stored : "",

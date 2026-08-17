@@ -44,6 +44,9 @@ export function SettingsPage() {
   const [uiDriverMode, setUiDriverMode] = useState<UiDriverMode>("midscene");
   const [uiExecPolicy, setUiExecPolicy] =
     useState<UiExecPolicySelect>("follow_default");
+  const [effectiveExecPolicy, setEffectiveExecPolicy] = useState<
+    "playwright_first" | "midscene_only"
+  >("midscene_only");
   const [appDisplayName, setAppDisplayName] = useState("业务验收");
 
   const [generatorBaseUrl, setGeneratorBaseUrl] = useState(
@@ -122,6 +125,12 @@ export function SettingsPage() {
         ) {
           setUiExecPolicy(s.ui_exec_policy_stored);
         }
+        if (
+          s.ui_exec_policy === "playwright_first" ||
+          s.ui_exec_policy === "midscene_only"
+        ) {
+          setEffectiveExecPolicy(s.ui_exec_policy);
+        }
         if (typeof s.app_display_name === "string" && s.app_display_name) {
           setAppDisplayName(s.app_display_name);
         }
@@ -180,6 +189,12 @@ export function SettingsPage() {
 
   function applySettingsHints(next: Record<string, unknown>) {
     setSettings(next);
+    if (
+      next.ui_exec_policy === "playwright_first" ||
+      next.ui_exec_policy === "midscene_only"
+    ) {
+      setEffectiveExecPolicy(next.ui_exec_policy);
+    }
     if (typeof next.generator_api_key_hint === "string") {
       setKeyHint(next.generator_api_key_hint);
     } else {
@@ -464,7 +479,9 @@ export function SettingsPage() {
                   }
                 >
                   <option value="follow_default">
-                    跟随产品默认（当前：全部 Midscene）
+                    {effectiveExecPolicy === "playwright_first"
+                      ? "跟随产品默认（当前：滚动步骤优先 Playwright）"
+                      : "跟随产品默认（当前：全部 Midscene）"}
                   </option>
                   <option value="playwright_first">
                     滚动步骤优先 Playwright（实验）

@@ -54,6 +54,7 @@ export {
   type StepPreview,
   type StepPreviewBackend,
 } from "./field-state.js";
+export { parseDropdownAct, type DropdownAct } from "./dropdown-act.js";
 export {
   OnCaseFailSchema,
   SuiteStatusSchema,

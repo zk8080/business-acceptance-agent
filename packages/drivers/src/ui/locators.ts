@@ -3,7 +3,7 @@ import {
   parseFieldStateAssert,
   type FieldStateAssert,
 } from "@baa/schema";
-import { normalizeLabelText } from "./dom-assert.js";
+import { findFieldControl, normalizeLabelText } from "./dom-assert.js";
 
 /** Visibility / field suffixes stripped only by extractUntilRef — never by act quotes. */
 export const VIS_SUFFIX = /(可见|出现|显示|能看到|字段|表单项|输入框)+$/;
@@ -300,4 +300,91 @@ export async function tryFillTarget(
       return "miss";
     }
   }
+}
+
+const DROPDOWN_OPEN_MS = 3_000;
+
+async function clickSelectTrigger(control: Locator): Promise<void> {
+  const wrap = control.locator(
+    "xpath=ancestor-or-self::*[contains(@class,'-select')][1]",
+  );
+  if ((await wrap.count().catch(() => 0)) > 0) {
+    const selector = wrap.locator("[class*='-select-selector']");
+    if ((await selector.count().catch(() => 0)) > 0) {
+      await selector.first().click();
+      return;
+    }
+    await wrap.first().click();
+    return;
+  }
+  await control.click();
+}
+
+async function pickUniqueOption(
+  page: Page,
+  option: string,
+): Promise<DomAttempt> {
+  const dropdowns = page.locator(
+    "[class*='-select-dropdown']:not([class*='hidden']), [role='listbox']",
+  );
+  const visibleDd = dropdowns.filter({ visible: true });
+  const ddCount = await visibleDd.count().catch(() => 0);
+  const root = ddCount > 0 ? visibleDd : page;
+
+  const locs: Locator[] = [
+    root.getByRole("option", { name: option, exact: true }),
+    root.getByText(option, { exact: true }),
+    root.locator("[class*='-select-item']").filter({ hasText: option }),
+  ];
+  const hit = await firstUnique(locs);
+  if (hit === "miss" || hit === "ambiguous") return hit;
+  await hit.click();
+  return "ok";
+}
+
+export async function tryDropdownSelect(
+  page: Page,
+  field: string,
+  option: string,
+): Promise<DomAttempt> {
+  const scope = page.getByRole("dialog").first();
+  const root =
+    (await scope.count().catch(() => 0)) > 0 &&
+    (await scope.isVisible().catch(() => false))
+      ? scope
+      : page.locator("body");
+  let control: Locator;
+  try {
+    control = await findFieldControl(root, field);
+  } catch {
+    return "miss";
+  }
+
+  const shown = await control.inputValue().catch(async () => {
+    const item = control.locator("[class*='-select-selection-item']");
+    if ((await item.count().catch(() => 0)) > 0) {
+      return item.first().innerText().catch(() => "");
+    }
+    return control.innerText().catch(() => "");
+  });
+  if (shown && shown.replace(/\s+/g, " ").trim() === option.trim()) {
+    return "ok";
+  }
+
+  try {
+    await clickSelectTrigger(control);
+  } catch {
+    return "miss";
+  }
+
+  const dropdown = page.locator(
+    "[class*='-select-dropdown']:not([class*='hidden'])",
+  );
+  await dropdown
+    .filter({ visible: true })
+    .first()
+    .waitFor({ state: "visible", timeout: DROPDOWN_OPEN_MS })
+    .catch(() => undefined);
+
+  return pickUniqueOption(page, option);
 }

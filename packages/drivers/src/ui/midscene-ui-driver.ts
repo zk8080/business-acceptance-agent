@@ -15,7 +15,7 @@ import type {
 import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
-import { parseFieldStateAssert } from "@baa/schema";
+import { parseDropdownAct, parseFieldStateAssert } from "@baa/schema";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
 import {
@@ -24,6 +24,7 @@ import {
   routeInputTarget,
   routeWaitFor,
   tryFillTarget,
+  tryDropdownSelect,
   tryQuotedClick,
   tryUrlWait,
   tryVisibilityWait,
@@ -383,6 +384,31 @@ export class MidsceneUiDriver implements UiDriver {
     instruction: string,
     exec: UiStepExecMeta,
   ): Promise<UiStepExecMeta> {
+    const dropdown = parseDropdownAct(instruction);
+    if (dropdown) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      try {
+        attempt = await tryDropdownSelect(
+          this.requirePage(),
+          dropdown.field,
+          dropdown.option,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "dropdown-select",
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright_then_midscene";
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      return this.actMidsceneOnly(instruction, exec);
+    }
+
     const routed = routeAct(instruction);
     if (!routed.tryDom) {
       return this.actMidsceneOnly(instruction, exec);

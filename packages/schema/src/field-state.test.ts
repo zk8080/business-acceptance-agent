@@ -187,12 +187,28 @@ describe("previewFormStep", () => {
     );
   });
 
-  it("marks dropdown as midscene", () => {
+  it("marks exact dropdown as PW only when policy is on", () => {
+    const step = {
+      key: "s",
+      kind: "step" as const,
+      action: "在弹框中将类型选择为「按项目生成中心任务」",
+      expected: "",
+    };
+    expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
+      "midscene",
+    );
+    expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
+      "playwright",
+    );
+  });
+
+  it("marks first-visible dropdown as midscene", () => {
     expect(
       previewFormStep({
         key: "s",
         kind: "step",
-        action: "在弹框中将类型选择为「按项目生成中心任务」",
+        action:
+          "在弹窗中操作「生成任务的中心」选择框：打开选项并选择列表中第一个可见的中心编号",
         expected: "",
       }).backend,
     ).toBe("midscene");

@@ -1,5 +1,6 @@
 import type { CaseStep, CaseYaml } from "./case.js";
 import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
+import { parseDropdownAct } from "./dropdown-act.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
 const LOCKED = /只读|不可改|不可修改|不能改|不能修改|禁用|disabled|readonly/i;
@@ -326,11 +327,20 @@ export function previewFormStep(
     };
   }
 
+  if (parseDropdownAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "能解析出字段和精确选项，打开下拉后点唯一项。"
+        : "打开实验开关后，精确选项的下拉走 Playwright。",
+    };
+  }
   if (looksLikeDropdownAct(action)) {
     return {
       backend: "midscene",
       label: "将走视觉模型",
-      hint: "下拉/字典尚无确定性路径，避免误点选项。",
+      hint: "选项不唯一（第一个可见/多选）或句式太复合，仍走视觉模型。",
     };
   }
 

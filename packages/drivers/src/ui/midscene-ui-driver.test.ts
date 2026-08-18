@@ -786,6 +786,59 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "dropdown select unique susar option is playwright",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>类型</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="type-sel">请选择</div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div class="susar-select-item" role="option">按项目生成中心任务</div>
+             <div class="susar-select-item" role="option">按化合物生成中心任务</div>
+           </div>
+           <script>
+             document.getElementById('type-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+             document.querySelectorAll('.susar-select-item').forEach((el) => {
+               el.onclick = () => {
+                 document.getElementById('type-sel').textContent = el.textContent;
+                 document.getElementById('dd').style.display = 'none';
+               };
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("在弹框中将类型选择为「按项目生成中心任务」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#type-sel").innerText()).toBe(
+              "按项目生成中心任务",
+            );
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "assertDom fields finds susar-input by exact form label (disabled + value)",
       async () => {
         await withHtml(

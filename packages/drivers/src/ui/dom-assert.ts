@@ -175,7 +175,7 @@ async function controlInFormItem(item: Locator): Promise<Locator | null> {
   return null;
 }
 
-async function findFieldControl(
+export async function findFieldControl(
   scope: Locator,
   name: string,
 ): Promise<Locator> {

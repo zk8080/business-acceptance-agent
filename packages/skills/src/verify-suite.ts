@@ -40,6 +40,7 @@ export async function verifySuite(options: {
     caseIndex: number,
     event: VerifyCaseStepEvent,
   ) => Promise<void> | void;
+  beforeStep?: () => Promise<void> | void;
 }): Promise<VerifySuiteResult> {
   const caseResults: VerifySuiteResult["caseResults"] = [];
   let stopRest = false;
@@ -58,6 +59,8 @@ export async function verifySuite(options: {
       continue;
     }
 
+    await options.beforeStep?.();
+
     await options.onCase?.({
       caseIndex: i,
       caseSlug: c.slug,
@@ -69,6 +72,7 @@ export async function verifySuite(options: {
         ui: options.ui,
         yamlBody: c.yamlBody,
         onStep: (event) => options.onStep?.(i, event),
+        beforeStep: options.beforeStep,
       });
 
       if (result.passed) {

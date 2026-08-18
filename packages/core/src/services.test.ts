@@ -411,3 +411,45 @@ describe("getRun exec projection", () => {
     });
   });
 });
+
+describe("pause / resume execute", () => {
+  it("rejects pause when nothing is running", async () => {
+    const svc = makeServices(memorySettings());
+    await expect(svc.pauseExecute()).rejects.toMatchObject({
+      message: "当前没有正在执行的任务",
+    });
+  });
+
+  it("pauses and resumes the active job", async () => {
+    const { createRunControl } = await import("./run-control.js");
+    const runControl = createRunControl();
+    const jobs: JobRepo = {
+      ...unusedRepos().jobs,
+      findActiveExecute: async () =>
+        ({
+          id: "job-live",
+          type: "execute",
+          status: "running",
+          payloadJson: "{}",
+          resultJson: null,
+          errorCode: null,
+          errorMessage: null,
+          runId: "run1",
+          createdAt: "t",
+          startedAt: "t",
+          finishedAt: null,
+        }),
+    };
+    const svc = makeServices(memorySettings(), { jobs, runControl });
+    await expect(svc.pauseExecute()).resolves.toEqual({
+      jobId: "job-live",
+      paused: true,
+    });
+    expect(runControl.isPaused("job-live")).toBe(true);
+    await expect(svc.resumeExecute()).resolves.toEqual({
+      jobId: "job-live",
+      paused: false,
+    });
+    expect(runControl.isPaused("job-live")).toBe(false);
+  });
+});

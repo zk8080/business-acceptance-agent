@@ -3,6 +3,7 @@ import { loadConfig, type BaaConfig } from "@baa/config";
 import {
   createAppServices,
   createJobWorker,
+  createRunControl,
   type AppServices,
   type JobWorker,
 } from "@baa/core";
@@ -172,6 +173,8 @@ export async function createDaemonContext(
     );
   }
 
+  const runControl = createRunControl();
+
   const pipelineDeps = {
     settings: repos.settings,
     cases: repos.cases,
@@ -181,6 +184,7 @@ export async function createDaemonContext(
     browser,
     resolveUi,
     artifactsDir: config.artifactsDir,
+    runControl,
   };
 
   const worker = createJobWorker(repos.jobs, pipelineDeps);
@@ -197,6 +201,7 @@ export async function createDaemonContext(
     ),
     artifactsDir: config.artifactsDir,
     worker,
+    runControl,
     resolveLlm,
     resolveUi,
     resolveJira,

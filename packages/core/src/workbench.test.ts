@@ -362,4 +362,69 @@ describe("latestRun exec counts", () => {
     expect(wb.latestRun?.cases[0]?.reason).toBe(storedReason);
     expect(wb.latestRun?.cases[0]?.reason ?? "").not.toContain("本步");
   });
+
+  it("does not keep a case running after the run is aborted", async () => {
+    const run: RunRecord = {
+      id: "run1",
+      jobId: "job1",
+      trigger: "web",
+      targetType: "case",
+      targetId: "c1",
+      targetSnapshotJson: "{}",
+      status: "aborted",
+      onCaseFail: "continue",
+      sessionMetaJson: null,
+      summaryJson: null,
+      artifactsPath: null,
+      reportSummaryPath: null,
+      reportMidscenePath: null,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:02.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const runCase: RunCaseRecord = {
+      id: "rc1",
+      runId: run.id,
+      caseId: "c1",
+      caseSlug: "demo",
+      caseName: "demo",
+      caseYamlSnapshot: "",
+      position: 0,
+      status: "running",
+      errorMessage: null,
+      startedAt: run.startedAt,
+      finishedAt: null,
+    };
+    const runs: RunRepo = {
+      create: async () => run,
+      get: async () => run,
+      list: async () => [run],
+      update: async () => run,
+      createRunCase: async () => runCase,
+      updateRunCase: async () => runCase,
+      listRunCases: async () => [runCase],
+      createRunStep: async () => {
+        throw new Error("unused");
+      },
+      updateRunStep: async () => {
+        throw new Error("unused");
+      },
+      listRunSteps: async () => [],
+      listCaseHistory: async () => [],
+      abortRunning: async () => 0,
+    };
+
+    const wb = await buildWorkbench({
+      settings: emptySettings(),
+      cases: emptyCases(),
+      suites: emptySuites(),
+      jobs: emptyJobs(),
+      runs,
+      getSessionStatus: async () => ({ ready: false, connected: false }),
+    });
+
+    expect(wb.latestRun?.status).toBe("aborted");
+    expect(wb.runningCaseId).toBeNull();
+    expect(wb.latestRun?.cases[0]?.status).toBe("aborted");
+  });
 });

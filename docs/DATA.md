@@ -16,7 +16,7 @@
 | 4 | **业务只经 Repository**：Skill/HTTP 不写裸 SQL、不散落拼路径。 |
 | 5 | **密钥不进 case/run 业务正文**；API Key 可存本机 `settings`（仅本机 daemon），**GET 必须脱敏**（只回 `*_api_key_set` / hint，不回明文）。也可用 env 兜底。 |
 | 6 | **Schema 可迁移**：`schema_migrations` 从第一天存在。 |
-| 7 | **同时仅 1 个 execute**：用 jobs/runs 状态约束，不只靠内存。 |
+| 7 | **同时仅 1 个 execute**：用 jobs/runs 状态约束，不只靠内存。手动暂停不改 job 状态（仍是 `running`），只在进程内门闩，步骤之间停车；daemon 重启仍按原逻辑 abort 未完成 run。 |
 
 ### 1.1 目录布局（与库配合）
 

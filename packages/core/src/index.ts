@@ -9,6 +9,7 @@ export {
 } from "./services.js";
 export { DomainError } from "./errors.js";
 export { createJobWorker, type JobWorker } from "./job-worker.js";
+export { createRunControl, type RunControl } from "./run-control.js";
 export {
   runExecuteJob,
   type ExecutePipelineDeps,

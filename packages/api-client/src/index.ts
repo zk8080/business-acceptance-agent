@@ -172,6 +172,7 @@ export function createClient(options: BaaClientOptions) {
       busy: boolean;
       busyJobId: string | null;
       runningCaseId: string | null;
+      paused: boolean;
     }> {
       return request("/api/workbench");
     },
@@ -281,6 +282,12 @@ export function createClient(options: BaaClientOptions) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    },
+    pauseExecute(): Promise<{ jobId: string; paused: boolean }> {
+      return request("/api/execute/pause", { method: "POST" });
+    },
+    resumeExecute(): Promise<{ jobId: string; paused: boolean }> {
+      return request("/api/execute/resume", { method: "POST" });
     },
     getJob(id: string): Promise<Record<string, unknown>> {
       return request(`/api/jobs/${encodeURIComponent(id)}`);

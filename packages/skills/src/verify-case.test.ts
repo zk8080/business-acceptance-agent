@@ -190,4 +190,24 @@ steps:
     expect(failed!.exec!.strategy).toContain("aiScroll");
     expect(failed!.exec!.strategy).not.toContain("aiAct");
   });
+
+  it("calls beforeStep before each step", async () => {
+    const ui = mockUi();
+    const gates: number[] = [];
+    await verifyCase({
+      ui,
+      yamlBody: `
+id: t1
+name: t
+steps:
+  - act: "A"
+  - act: "B"
+`,
+      beforeStep: () => {
+        gates.push(ui.calls.length);
+      },
+    });
+    expect(gates).toEqual([0, 1]);
+    expect(ui.calls).toEqual(["act:A", "act:B"]);
+  });
 });

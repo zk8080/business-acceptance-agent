@@ -195,6 +195,16 @@ export function createHttpApp(ctx: DaemonContext): Hono {
     return c.json(result, 202);
   });
 
+  app.post("/api/execute/pause", async (c) => {
+    const result = await ctx.services.pauseExecute();
+    return c.json(result);
+  });
+
+  app.post("/api/execute/resume", async (c) => {
+    const result = await ctx.services.resumeExecute();
+    return c.json(result);
+  });
+
   app.get("/api/jobs/:id", async (c) => {
     const item = await ctx.services.getJob(c.req.param("id"));
     return c.json(item);

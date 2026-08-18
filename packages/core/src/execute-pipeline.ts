@@ -12,6 +12,7 @@ import {
 import { parseCaseYaml } from "@baa/schema";
 import { sessionReady, verifySuite } from "@baa/skills";
 import type { BrowserTools, UiTools } from "@baa/tools";
+import type { RunControl } from "./run-control.js";
 
 export interface ResolveUiOptions {
   runId?: string;
@@ -27,6 +28,7 @@ export interface ExecutePipelineDeps {
   /** Resolve UI tools per job (supports runtime ui_driver_mode). */
   resolveUi: (opts?: ResolveUiOptions) => Promise<UiTools>;
   artifactsDir: string;
+  runControl?: RunControl;
 }
 
 export interface ExecuteJobPayload {
@@ -303,6 +305,7 @@ export async function runExecuteJob(
       ui,
       cases: resolved.cases,
       onCaseFail: resolved.onCaseFail,
+      beforeStep: () => deps.runControl?.waitIfPaused(jobId),
       onCase: async (event) => {
         const runCaseId = runCaseIds[event.caseIndex];
         if (!runCaseId) return;
@@ -391,6 +394,7 @@ export async function runExecuteJob(
       },
     });
   } finally {
+    deps.runControl?.clear(jobId);
     try {
       await ui.finalize();
     } catch {

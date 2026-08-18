@@ -85,6 +85,8 @@ export interface WorkbenchResponse {
   busy: boolean;
   busyJobId: string | null;
   runningCaseId: string | null;
+  /** Operator paused the active execute; current step still finishes. */
+  paused: boolean;
 }
 
 export interface WorkbenchDeps {
@@ -460,8 +462,18 @@ export async function buildWorkbench(
       return rank(a.status) - rank(b.status);
     });
 
-    const running = runCases.find((c) => c.status === "running");
-    runningCaseId = running?.caseId ?? null;
+    const runOpen = run.status === "running";
+    if (runOpen) {
+      const running = runCases.find((c) => c.status === "running");
+      runningCaseId = running?.caseId ?? null;
+    } else {
+      runningCaseId = null;
+      for (const c of latestCases) {
+        if (c.status === "running" || c.status === "pending") {
+          c.status = run.status === "aborted" ? "aborted" : c.status;
+        }
+      }
+    }
 
     const stepBackendCounts = normalizeStepBackendCounts(
       parsedSummary?.stepBackendCounts,
@@ -561,5 +573,6 @@ export async function buildWorkbench(
     busy: Boolean(busyJob),
     busyJobId: busyJob?.id ?? null,
     runningCaseId,
+    paused: false,
   };
 }

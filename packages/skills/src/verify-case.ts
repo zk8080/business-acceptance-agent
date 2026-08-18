@@ -32,6 +32,8 @@ export interface VerifyCaseOptions {
   yamlBody?: string;
   caseYaml?: CaseYaml;
   onStep?: (event: VerifyCaseStepEvent) => Promise<void> | void;
+  /** Park here while the operator has paused the run (between steps). */
+  beforeStep?: () => Promise<void> | void;
 }
 
 async function runStep(ui: UiTools, step: CaseStep): Promise<string | null> {
@@ -97,6 +99,7 @@ export async function verifyCase(
   const queryResults: Record<string, string | null> = {};
 
   for (let i = 0; i < caseYaml.steps.length; i++) {
+    await options.beforeStep?.();
     const step = caseYaml.steps[i]!;
     const stepType = stepTypeOf(step);
     const payload = stepPayloadOf(step);

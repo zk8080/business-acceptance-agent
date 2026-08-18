@@ -44,6 +44,7 @@ import {
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import type { JobWorker } from "./job-worker.js";
+import { createRunControl, type RunControl } from "./run-control.js";
 import {
   appendExecBackendHint,
   buildWorkbench,
@@ -86,6 +87,7 @@ export interface AppContext {
   ui: UiTools;
   artifactsDir: string;
   worker: JobWorker;
+  runControl?: RunControl;
   /** Resolve LLM from latest settings + env on each call */
   resolveLlm: () => Promise<LlmComplete>;
   /** Optional: resolve UI driver (for diagnostics / future use) */
@@ -240,6 +242,8 @@ export interface AppServices {
   >;
   getRun(id: string): Promise<RunDetail>;
   createRun(input: CreateRun): Promise<{ jobId: string; runId: string | null }>;
+  pauseExecute(): Promise<{ jobId: string; paused: boolean }>;
+  resumeExecute(): Promise<{ jobId: string; paused: boolean }>;
   getJob(id: string): Promise<{
     id: string;
     type: string;
@@ -309,6 +313,7 @@ async function readBusinessPage(settings: SettingsRepo): Promise<{
 }
 
 export function createAppServices(ctx: AppContext): AppServices {
+  const runControl = ctx.runControl ?? createRunControl();
   async function readSession(opts?: {
     bringToFront?: boolean;
   }): Promise<SessionStatus> {
@@ -735,6 +740,32 @@ export function createAppServices(ctx: AppContext): AppServices {
       return { jobId, runId: null };
     },
 
+    async pauseExecute() {
+      const active = await ctx.jobs.findActiveExecute();
+      if (!active) {
+        throw new DomainError(
+          ErrorCode.NOT_FOUND,
+          "当前没有正在执行的任务",
+          409,
+        );
+      }
+      runControl.pause(active.id);
+      return { jobId: active.id, paused: true };
+    },
+
+    async resumeExecute() {
+      const active = await ctx.jobs.findActiveExecute();
+      if (!active) {
+        throw new DomainError(
+          ErrorCode.NOT_FOUND,
+          "当前没有正在执行的任务",
+          409,
+        );
+      }
+      runControl.resume(active.id);
+      return { jobId: active.id, paused: false };
+    },
+
     async getJob(id) {
       const job = await ctx.jobs.get(id);
       if (!job) {
@@ -1036,7 +1067,7 @@ export function createAppServices(ctx: AppContext): AppServices {
     },
 
     async getWorkbench() {
-      return buildWorkbench({
+      const wb = await buildWorkbench({
         settings: ctx.settings,
         cases: ctx.cases,
         suites: ctx.suites,
@@ -1044,6 +1075,10 @@ export function createAppServices(ctx: AppContext): AppServices {
         runs: ctx.runs,
         getSessionStatus: () => this.getSessionStatus(),
       });
+      return {
+        ...wb,
+        paused: Boolean(wb.busyJobId && runControl.isPaused(wb.busyJobId)),
+      };
     },
   };
 }

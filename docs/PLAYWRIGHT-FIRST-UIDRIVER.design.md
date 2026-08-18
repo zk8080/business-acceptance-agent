@@ -44,21 +44,62 @@
 |------|------|
 | 保存/粘贴/Jira/生成：只读+默认值 → `assertDom.fields`；`点击保存` → `点击「保存」` | `packages/schema/src/field-state.ts`，`promoteCaseYamlSteps` 在 `services` create/update |
 | Assets 每步绿/灰预览（将走 PW / VL） | `previewFormStep` + `AssetsPage` |
-| `assertDom.fields`：`name` / `value` / `disabled` / `readonly`，失败不回退 VL | `dom-assert.ts`；按 **精确 label** 找 `[class*='form-item']` 再找 `input` / `.susar-input` |
-| 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606` | `parseDropdownAct` + `tryDropdownSelect`。**第一个可见 / 多选 / 复合「选完再保存」仍 VL** |
+| Assets 选中步骤卡片后在下方插入 | `AssetsPage`「在下方新增」菜单；顶栏 +步骤/+滚动插到选中卡后 |
+| 运行中暂停/继续 | `run-control.ts`；步骤之间停车，不改 job 状态；工作台暂停/继续 |
+| `assertDom.fields`：`name` / `value` / `disabled` / `readonly`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**（class token 以 `-form-item` 结尾）。**不要**用 `[class*='form-item']`：会把 `*-form-item-row` / `-label` / `-control` / `-control-input` 当成多个字段（步骤 23「生成任务类型」匹配到多个控件）。Select 读 `*-select-selection-item`（或 title），不要读内部空 search input |
+| 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。开一次、先点唯一项；**点不到再往 search 填选项名**（虚拟列表，避免非筛选 Select 被隐藏 search 搅乱）。已选跳过；点完若下拉还开着则再点选择器收起，**不用 Esc**（会关掉 susar/antd 弹窗）。找不到/重名抛错，不回退 `aiAct`。选项文案可以是 `219606 项目A`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
+| Checkbox 组：`勾选「邮件」` / `在「汇总文件要求」中勾选「邮件」和「递交信」` | `parseCheckboxAct` + `tryCheckboxCheck`。先找 **`label.susar-checkbox-wrapper`**（其次 `ant-` / `label[class$=-checkbox-wrapper]`），不要用宽泛的 `[class*='-checkbox-wrapper']`。多项必须写出每个选项名 |
 
 ### 本机两条用例（SQLite）
 
-- `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang` 已拆步：短点击、精确类型/项目编号、滚动、只读 fields。
+- `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang`：**两条保存主路径**（按项目 / 按化合物 → 差异字段 → 保存，`「保存」消失`）。导出副本 `data/cases/sheng-cheng-ren-wu-ru-kou-yu-dan-kuang.yaml`。
+- 已删：空保存「全部必填变红」、日期先后/去空格、反复切类型、改选项目。原因：弹窗有滚动条，**一张视觉截图看不到折行外的红框和「必填」**（步骤 26 假失败）。这类校验以后若要补，用 `assertDom` 认 `form-item-explain` / 错误 class，不要 `aiAssert` 整页。
 - `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` 短滚动门禁。
-- 仍 VL：第一个可见的中心/项目、化合物多选、填日期/填完整必填。
+- 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`。
+- **仍 VL：** `将「个例任务分发时间」开始填 …结束填 …`（日期控件未做）。`act: DOM断言 scope=…` 这类残留 act 也会走 VL（应用 `assertDom` 步）。
 
-### 下一轮建议（按序）
+### 本机验证里踩过的坑
 
-1. 开实验开关跑上述两条，确认绿步 `_exec.modelCalls=0`；until 与精确下拉稳定后再做 **PR2.1**。
-2. 可选：模糊下拉要精确编号才能改；日期控件 Playwright 另开。
-3. 可选：把 `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库。
-4. 不要做：换 Playwright Test runner、seed `ui_exec_policy`、无密钥跑 midscene。
+- 步骤 4 `assertDom`「类型」应为「按项目生成中心任务」、实际「(空)」：控件是 **susar-select**，展示文案在 `selection-item`，`getByLabel` 落到空的 `type=search` input。已修（`readControlValue` 爬 Select 根）。
+- 步骤 23 `assertDom`「生成任务类型」匹配到多个控件：antd 同时有 `susar-form-item` 和 `susar-form-item-row`，旧选择器 `[class*='form-item']` 双边命中。已改为只认 form-item **根**。该字段是只读 **susar-input**（默认「汇总分发」），和「类型」不是同一个字段。
+- 步骤 25 `点击「保存」` 报 `Replanned 40 times`：用例本意是**单击**触发必填红框（下一步才 assert），不是保存成功。PW 没点到按钮（antd 两字文案常为「保 存」；且当时 miss 会回退 `aiAct`），Midscene 把「点击保存」理解成任务完成条件，校验失败就反复 Tap。已改：弹窗 footer 优先 + 忽略中间空格；**精确引号点击不再回退 aiAct**。
+- 步骤 26 视觉断言「项目、分发时间、中心、汇总文件要求都变红且下方提示必填」失败：滚动条把上半截字段滚出视口，截图里只剩红星号。这是**用例写法问题**，不是产品没校验。本用例已收成两条保存主路径，不再用整页视觉做必填矩阵。
+- 第一次保存成功后第二次点「生成任务」找不到：弹窗标题也叫「生成任务」，关闭动画时 click 还锁在 dialog 里，点到标题而不是工具栏。不要傻 sleep。`「保存」消失` 会等到 mask/dialog 卸掉；弹窗里没有该按钮则回退到页面。用例在两条路径之间加了 `「生成任务」可见`。
+- 类型下拉打开后一律往隐藏 `input[type=search]` 填选项名：非筛选 Select 列表被搅空。已改成**先点唯一项，点不到再筛选**。
+- 选完下拉按 Esc 收起：单选列表已关，Esc 落到 susar/antd Modal，整窗关掉。已改成**不用 Esc**，还开着就再点选择器。Enter 也不用（会确认高亮或触发表单保存）。
+- 「生成任务的项目」选 212358 卡约 5 分钟：`findFieldControl` 对每个 form-item `innerText()` 等稳定（默认 30s），化合物多选后布局还在动。已改成 `evaluate` 读文本。
+
+### 本轮已做：下拉多选走 Playwright（精确名）；没有做「第一个可见」（2026-08-18）
+
+讨论结论：工程量都不大，贵的是验收含义变飘。
+
+| 需求 | 开发成本 | 风险 | 决策 |
+|------|----------|------|------|
+| **写死每个选项名的多选**，如 `将「化合物」选择为「A1」和「A10」` | **低** | 中：点完关不关面板、已选再点会取消、多选 tag DOM 和单选不同、虚拟列表 | **已做**。句式对齐 checkbox；找不到或重名直接抛，不回退 VL |
+| **「第一个可见 / 任意一个」** | 低（`.first()`） | **高**：排序/权限/接口一变就点错；虚拟列表 DOM 第一项 ≠ 看见的第一项；点到「请选择」「暂无数据」或 disabled；残留 hidden dropdown 抢 first | **仍不做**。继续 VL，或改用例写成精确编号（`将「生成任务的中心」选择为「CES01」`） |
+| **「至少两个不同的」但不写名** | 中 | 和高：不知道测的是哪两个 | **仍不做**。必须写出名字 |
+
+**落地对照：**
+
+1. `packages/schema/src/dropdown-act.ts`：解析 `将「化合物」选择为「甲」和「乙」` / `在弹窗中操作「化合物」选择框：选择「甲」、「乙」`。**继续 veto**：`第一个可见` `至少两` `任意一个` `筛选后选择`（无精确名）。
+2. `tryDropdownSelect(page, field, options: string[])`：开一次下拉，先点唯一 option；点不到再往 search 填名（虚拟列表）；已选则跳过；还开着再点选择器收起，**不用 Esc/Enter**。选择器：`role=option` / `*-select-item`，前缀 **`susar-`**。`hasText` 用整段正则，避免 `A1` 命中 `A10`。文案可以是 `219606 项目A`。
+3. `previewFormStep`：精确多选 = 将走 Playwright；「第一个可见」仍灰。
+4. 用例：化合物 `A1`/`A10`，项目/中心/角色已写精确名（SQLite；导出 YAML 可能落后）。
+5. 单测：两个 option 都点上、`modelCalls=0`；miss 不回退 `aiAct`；「第一个可见」`parseDropdownAct === null`；选完弹窗还在。
+6. 精确下拉失败不回退 `aiAct`（与勾选/精确点击相同）。**单选精确选项同样不再回退。**
+
+**不要做（仍有效）：** `.first()`、换 Playwright Test runner、seed `ui_exec_policy`、执行期用 AI 判 PW/VL。
+
+### 待办（按序）
+
+| # | 项 | 状态 |
+|---|----|------|
+| 1 | 开实验开关跑通两条生成任务主路径；until / 精确下拉（含化合物多选）/ 勾选绿步 `modelCalls=0` | **进行中**（本机已能跑；日期步仍 VL） |
+| 2 | **PR2.1** 翻 `STAGE_DEFAULT=playwright_first`（门禁：上一条绿步 0 VL） | **未做** |
+| 3 | 日期控件 Playwright（`个例任务分发时间` 开始/结束） | **未做** |
+| 4 | 编写期把口语收成规范句（保存时 `选择中心编号271183` → `选择为「271183」`） | **未做** |
+| 5 | 必填红框用 `assertDom` 认 `form-item-explain`（若要加回空保存用例） | **未做** |
+| 6 | `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库 | **未做** |
 
 ### 新会话最小上下文
 
@@ -68,7 +109,9 @@
 文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
 前缀：susar- 不是 ant-
 开关：ui_exec_policy=playwright_first（未翻 STAGE_DEFAULT）
-待做：PR2.1 门禁；模糊下拉/填表仍 VL；文档后补能力尚未合进 main
+已做：精确单选/多选 PW；点不到再筛选；不 Esc；勾选；选中卡下方插步；运行暂停
+待做：两条主路径绿步 0 VL 后 PR2.1；日期仍 VL
+入口：dropdown-act.ts + tryDropdownSelect(options[])
 ```
 
 ---
@@ -1133,7 +1176,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 2. **Playwright-first + Midscene fallback，而不是双 runner。** 路由关在 `MidsceneUiDriver`，skill/YAML 稳定。
 3. **有 `until` 才改变滚动语义。** 无 `until` 的 `singleAction` 在任何 policy 下都是今日 `aiScroll`（真兼容）。
 4. **不新增一等 step 类型。** 用更聪明的 driver + 现有 `assertDom` / `scroll` / `input` / `wait`。
-5. **「是否简单」用冻结启发式，不用第二套 LLM。** v1 act = 整句「点击「引号」」；歧义不猜。OQ1 关闭。**后续补丁：** 另增 `parseDropdownAct`——仅当能抽出字段 + **精确选项** 才开下拉点唯一项；「第一个可见 / 多选 / 复合填写」仍 VL。
+5. **「是否简单」用冻结启发式，不用第二套 LLM。** v1 act = 整句「点击「引号」」；歧义不猜。OQ1 关闭。**后续补丁：** `parseDropdownAct`——能抽出字段 + **精确选项名（可多个）** 才开下拉点唯一项；「第一个可见 / 不写名的多选 / 复合填写」仍 VL。
 6. **`assertDom` / screenshot / wait.ms 永不打模型。** `query` v1 总是模型。有 `for` 时 `ms` 只当 timeout。
 7. **观测走 `payload_json._exec`，不加列。** 唯一写路径：`verifyCase` pass/fail → `event.exec` → pipeline 写回。screenshot save/restore。
 8. **回滚 key = `ui_exec_policy`，与 `ui_driver_mode` 正交。** **不 seed**。unset = `stageDefault`。Settings 三态 `follow_default` **必须** PUT `""` / `clear_ui_exec_policy`（禁止 omit），否则清不掉已存选择。禁止用 noop 冒充验收。
@@ -1190,7 +1233,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 - **测例：** until 已在容器视口 → `_exec.strategy === "already-visible"` 且 `modelCalls === 0`（不是 `aiScroll`）；需容器内 `scrollTop`；rAF 后虚拟行挂载；dialog 不滚 page；wrap 为 scroller；drawer 壳；`midscene_only` **零** `incrementScroll`；无 until 的 singleAction **不**先增量。`runScrollUntil` / `scrollPlaywrightFirst` **return** meta，无 `setExec` / 无写 `lastExec`。
 - **说明：** **不**改 `stageDefault`。Settings 文案限「滚动步骤」。≥50% VL 不是退出标准。Alternative D 的 midscene until 循环 **不做**（P1 另开）。
 
-### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4） — **未做，下一轮优先**
+### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4） — **未做**（门禁：真实弹窗 until/精确下拉/勾选 `modelCalls=0`）
 
 - **标题：** `chore(exec): default ui_exec_policy to playwright_first after dialog gate`
 - **依赖：** PR2 + 手工/录制「antd 弹窗 until `modelCalls=0`」
@@ -1235,8 +1278,8 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 
 - **标题：** `feat(authoring): compile field-state / preview backends; exact dropdown via Playwright`
 - **依赖：** PR4
-- **已含：** `field-state.ts`、`dropdown-act.ts`、`assertDom.fields`、susar 选择器、Assets 预览徽章
-- **说明：** 原 PR4「下拉不尝试 DOM」被精确选项路径打破；模糊下拉仍 VL。
+- **已含：** `field-state.ts`、`dropdown-act.ts`、`assertDom.fields`、susar 选择器、Assets 预览徽章、精确多选 `options[]`
+- **说明：** 原 PR4「下拉不尝试 DOM」被精确选项路径打破；「第一个可见」与不写名的多选仍 VL。
 
 ### 刻意不做（P1，避免遗忘）
 
@@ -1244,7 +1287,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 - 无引号「点击保存」作运行期白名单（保存时 `promoteQuotedClicks` 已补引号）
 - iframe / shadow 穿越
 - CI 调 daemon
-- 「第一个可见 / 多选」下拉的 Playwright（禁止 `.first()`）
+- 「第一个可见 / 任意一个 / 不写名的多选」下拉的 Playwright（禁止 `.first()`）
 
 ---
 

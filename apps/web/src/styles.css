@@ -1378,6 +1378,13 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  padding-bottom: 2.75rem;
+}
+
+.assets-step-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
 }
 
 .assets-step {
@@ -1388,6 +1395,76 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  transition: border-color 0.16s ease-out, box-shadow 0.16s ease-out;
+}
+
+.assets-step.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.assets-step-insert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  position: relative;
+}
+
+.assets-step-insert-toggle {
+  height: var(--btn-h-sm);
+  min-height: var(--btn-h-sm);
+  padding: 0 0.7rem;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.assets-step-insert-toggle:hover,
+.assets-step-insert-toggle[aria-expanded="true"] {
+  background: #cfe0fc;
+  border-style: solid;
+}
+
+.assets-step-insert-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 10.25rem;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.assets-step-insert-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  height: var(--btn-h);
+  min-height: var(--btn-h);
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.assets-step-insert-menu button:hover,
+.assets-step-insert-menu button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assets-step {
+    transition: none;
+  }
 }
 
 .assets-step-bar {
@@ -1930,6 +2007,11 @@ pre {
   font-weight: 650;
 }
 
+.status-word.paused {
+  color: #b45309;
+  font-weight: 650;
+}
+
 .wb-panel-scroll {
   flex: 1;
   min-height: 0;
@@ -2308,6 +2390,17 @@ pre {
 .status-chip.running {
   background: var(--accent-soft);
   color: var(--accent-ink);
+}
+
+.status-chip.aborted,
+.status-chip.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.status-word.aborted {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .fail-card-body {

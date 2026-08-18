@@ -119,6 +119,9 @@ export function AssetsPage() {
   const [execPolicy, setExecPolicy] = useState<
     "playwright_first" | "midscene_only"
   >("midscene_only");
+  const [selectedStepKey, setSelectedStepKey] = useState<string | null>(null);
+  const [insertMenuFor, setInsertMenuFor] = useState<string | null>(null);
+  const insertMenuRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     const res = await api.listCases();
@@ -162,6 +165,28 @@ export function AssetsPage() {
     }
   }, [editorOpen]);
 
+  useEffect(() => {
+    if (!insertMenuFor) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setInsertMenuFor(null);
+    };
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target;
+      if (!(t instanceof Node)) return;
+      if (insertMenuRef.current?.contains(t)) return;
+      setInsertMenuFor(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [insertMenuFor]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return cases;
@@ -180,6 +205,8 @@ export function AssetsPage() {
     setMessage(null);
     setWarnings([]);
     setView("form");
+    setSelectedStepKey(null);
+    setInsertMenuFor(null);
     // keep selection for highlight; clear deep link
     setSearchParams({}, { replace: true });
   }
@@ -198,6 +225,8 @@ export function AssetsPage() {
     setWarnings([]);
     setError(null);
     setShowAdvancedMeta(false);
+    setSelectedStepKey(null);
+    setInsertMenuFor(null);
     setEditorOpen(true);
     setSearchParams({}, { replace: true });
   }
@@ -208,6 +237,8 @@ export function AssetsPage() {
     setWarnings([]);
     setView("form");
     setShowAdvancedMeta(false);
+    setSelectedStepKey(null);
+    setInsertMenuFor(null);
     try {
       const c = await api.getCase(id);
       setSelectedId(id);
@@ -436,12 +467,42 @@ export function AssetsPage() {
     }));
   }
 
+  function insertStepAfter(afterKey: string | null, kind: "step" | "scroll") {
+    const created = kind === "scroll" ? newScrollStep() : newStep();
+    setForm((f) => {
+      const next = [...f.steps];
+      const idx = afterKey
+        ? next.findIndex((s) => s.key === afterKey)
+        : -1;
+      if (idx < 0) next.push(created);
+      else next.splice(idx + 1, 0, created);
+      return { ...f, steps: next };
+    });
+    setSelectedStepKey(created.key);
+    setInsertMenuFor(null);
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => {
+      const wrap = document
+        .querySelector(`[data-step-key="${created.key}"]`)
+        ?.closest(".assets-step-wrap");
+      wrap?.scrollIntoView({
+        block: "nearest",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
+      document
+        .getElementById(`step-focus-${created.key}`)
+        ?.focus({ preventScroll: true });
+    });
+  }
+
   function addStep() {
-    setForm((f) => ({ ...f, steps: [...f.steps, newStep()] }));
+    insertStepAfter(selectedStepKey, "step");
   }
 
   function addScrollStep() {
-    setForm((f) => ({ ...f, steps: [...f.steps, newScrollStep()] }));
+    insertStepAfter(selectedStepKey, "scroll");
   }
 
   function removeStep(key: string) {
@@ -450,6 +511,8 @@ export function AssetsPage() {
       steps:
         f.steps.length <= 1 ? f.steps : f.steps.filter((s) => s.key !== key),
     }));
+    if (selectedStepKey === key) setSelectedStepKey(null);
+    if (insertMenuFor === key) setInsertMenuFor(null);
   }
 
   function moveStep(key: string, dir: -1 | 1) {
@@ -937,14 +1000,32 @@ export function AssetsPage() {
                     <strong>步骤</strong>
                     <span className="muted">
                       {" "}
-                      做什么 / 应看到什么。绿标读页面，灰标看截图；只读/默认值写成「「字段」为「值」且不可改」
+                      {selectedStepKey
+                        ? "已选中一步：用卡片下方「在下方新增」，或点右上角插到它后面"
+                        : "点选一张步骤卡片，可在它下方插入。绿标读页面，灰标看截图"}
                     </span>
                   </div>
                   <div className="assets-step-ops">
-                    <button type="button" onClick={addStep}>
+                    <button
+                      type="button"
+                      title={
+                        selectedStepKey
+                          ? "在选中步骤下方插入普通步骤"
+                          : "追加普通步骤到末尾"
+                      }
+                      onClick={addStep}
+                    >
                       + 步骤
                     </button>
-                    <button type="button" onClick={addScrollStep}>
+                    <button
+                      type="button"
+                      title={
+                        selectedStepKey
+                          ? "在选中步骤下方插入滚动步骤"
+                          : "追加滚动步骤到末尾"
+                      }
+                      onClick={addScrollStep}
+                    >
                       + 滚动
                     </button>
                   </div>
@@ -953,8 +1034,18 @@ export function AssetsPage() {
                 <div className="assets-steps">
                   {form.steps.map((s, idx) => (
                     <div
-                      className={`assets-step${s.kind === "scroll" ? " is-scroll" : ""}`}
                       key={s.key}
+                      className={`assets-step-wrap${
+                        selectedStepKey === s.key ? " is-active" : ""
+                      }`}
+                    >
+                    <div
+                      className={`assets-step${s.kind === "scroll" ? " is-scroll" : ""}${
+                        selectedStepKey === s.key ? " is-selected" : ""
+                      }`}
+                      data-step-key={s.key}
+                      onClick={() => setSelectedStepKey(s.key)}
+                      onFocusCapture={() => setSelectedStepKey(s.key)}
                     >
                       <div className="assets-step-bar">
                         <span className="assets-step-n">{idx + 1}</span>
@@ -1003,6 +1094,7 @@ export function AssetsPage() {
                           <label className="field">
                             <span>滚到可见（推荐）</span>
                             <input
+                              id={`step-focus-${s.key}`}
                               value={s.scrollUntil ?? ""}
                               onChange={(e) =>
                                 updateStep(s.key, {
@@ -1086,6 +1178,7 @@ export function AssetsPage() {
                           <label className="field">
                             <span>操作</span>
                             <textarea
+                              id={`step-focus-${s.key}`}
                               className="field-textarea"
                               rows={2}
                               value={s.action}
@@ -1111,6 +1204,50 @@ export function AssetsPage() {
                           </label>
                         </>
                       )}
+                    </div>
+                    {selectedStepKey === s.key ? (
+                      <div
+                        className="assets-step-insert"
+                        ref={insertMenuRef}
+                      >
+                        <button
+                          type="button"
+                          className="assets-step-insert-toggle"
+                          aria-expanded={insertMenuFor === s.key}
+                          aria-haspopup="menu"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInsertMenuFor((cur) =>
+                              cur === s.key ? null : s.key,
+                            );
+                          }}
+                        >
+                          在下方新增
+                        </button>
+                        {insertMenuFor === s.key ? (
+                          <div
+                            className="assets-step-insert-menu"
+                            role="menu"
+                            aria-label="在此步下方插入"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => insertStepAfter(s.key, "step")}
+                            >
+                              普通步骤
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => insertStepAfter(s.key, "scroll")}
+                            >
+                              滚动步骤
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     </div>
                   ))}
                 </div>

@@ -10,10 +10,22 @@ type LatestCase = NonNullable<Workbench["latestRun"]>["cases"][number];
 
 function statusDotClass(status?: string | null): string {
   if (status === "passed") return "dot ok";
-  if (status === "failed") return "dot bad";
+  if (status === "failed" || status === "aborted" || status === "error") {
+    return "dot bad";
+  }
   if (status === "running") return "dot run";
   if (status === "skipped") return "dot muted";
   return "dot idle";
+}
+
+function statusWord(status?: string | null): string {
+  if (status === "passed") return "通过";
+  if (status === "failed") return "失败";
+  if (status === "aborted") return "中止";
+  if (status === "running") return "执行中";
+  if (status === "paused") return "已暂停";
+  if (status === "skipped") return "跳过";
+  return status || "—";
 }
 
 function formatMs(ms?: number | null): string {
@@ -87,7 +99,7 @@ function FailureCard({
         </div>
         <div className="fail-card-meta">
           <time>{formatMs(rc.durationMs)}</time>
-          <span className={`status-chip ${rc.status}`}>{rc.status}</span>
+          <span className={`status-chip ${rc.status}`}>{statusWord(rc.status)}</span>
         </div>
       </header>
 
@@ -298,9 +310,31 @@ export function WorkbenchPage() {
       ? session.reason || "CDP 未连接"
       : !session.ready
         ? session.reason || "会话未 ready"
-        : data?.busy
-          ? `执行中（job ${data.busyJobId}）`
-          : null;
+        : data?.paused
+          ? `已暂停（当前步骤跑完后停下）。点「继续」接着跑。`
+          : data?.busy
+            ? `执行中（job ${data.busyJobId}）`
+            : null;
+
+  async function pauseRun() {
+    try {
+      await api.pauseExecute();
+      setActionMsg("已请求暂停：当前步骤结束后停下");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "暂停失败");
+    }
+  }
+
+  async function resumeRun() {
+    try {
+      await api.resumeExecute();
+      setActionMsg("已继续执行");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "继续失败");
+    }
+  }
 
   const groups = data?.groups?.length
     ? data.groups
@@ -372,7 +406,11 @@ export function WorkbenchPage() {
             data.driverMode === "midscene" ? (
               <span className="pill bad">Midscene 未配置</span>
             ) : null}
-            {data?.busy ? <span className="pill warn pulse">执行中</span> : null}
+            {data?.paused ? (
+              <span className="pill warn">已暂停</span>
+            ) : data?.busy ? (
+              <span className="pill warn pulse">执行中</span>
+            ) : null}
           </div>
         </div>
 
@@ -416,6 +454,28 @@ export function WorkbenchPage() {
             <span className="btn-run-kicker">Full</span>
             跑全量
           </button>
+          {data?.busy && !data.paused ? (
+            <button
+              type="button"
+              className="btn-run"
+              title="当前步骤跑完后暂停，不中断正在调用的视觉模型"
+              onClick={() => void pauseRun()}
+            >
+              <span className="btn-run-kicker">Pause</span>
+              暂停
+            </button>
+          ) : null}
+          {data?.paused ? (
+            <button
+              type="button"
+              className="btn-run solid"
+              title="从下一步继续"
+              onClick={() => void resumeRun()}
+            >
+              <span className="btn-run-kicker">Resume</span>
+              继续
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-icon"
@@ -520,8 +580,10 @@ export function WorkbenchPage() {
                 <p className="wb-round-sub">
                   {data.latestRun.targetLabel}
                   <span className="sep">·</span>
-                  <span className={`status-word ${data.latestRun.status}`}>
-                    {data.latestRun.status}
+                  <span
+                    className={`status-word ${data.paused ? "paused" : data.latestRun.status}`}
+                  >
+                    {statusWord(data.paused ? "paused" : data.latestRun.status)}
                   </span>
                   <span className="sep">·</span>
                   {formatMs(data.latestRun.durationMs)}

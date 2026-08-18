@@ -8,6 +8,7 @@ Local-first **业务验收 Agent** monorepo：人登录 + CDP 附着 + Midscene 
 - [docs/DATA.md](./docs/DATA.md) — SQLite 与数据模型  
 - [docs/LAYOUT.md](./docs/LAYOUT.md) — Monorepo 与模块边界  
 - [docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md](./docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md) — 工作台 + Midscene 方案与 **DoD（Phase 1–5 已完成）**  
+- [docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md](./docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md) — Playwright-first：PR1–PR5 已落地，**先读文首「落地状态与下一轮交接」**  
 - [PRODUCT.md](./PRODUCT.md) — 产品人格与 UX 基调  
 
 ## 结构

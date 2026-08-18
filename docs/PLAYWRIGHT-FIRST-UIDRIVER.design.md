@@ -4,10 +4,72 @@
 |----|------|
 | **文档** | Playwright-first inside MidsceneUiDriver |
 | **作者** | BAA / Grok |
-| **日期** | 2026-08-17 |
-| **状态** | Draft |
+| **日期** | 2026-08-18 |
+| **状态** | PR1–PR5 已落地；后续补丁在 `feat/authoring-compile-preview`。默认仍 `midscene_only` |
 | **关联** | `docs/SPEC.md` · `docs/DATA.md` · `docs/LAYOUT.md` · `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md` |
 | **仓** | `Documents/learn/business-acceptance-agent` |
+
+---
+
+## 落地状态与下一轮交接（2026-08-18）
+
+新开会话请先读本节，再按需翻后面的原文契约。
+
+### 代码在哪
+
+| 位置 | 说明 |
+|------|------|
+| 分支 | 工作分支 **`feat/authoring-compile-preview`**（叠在 execute-plan PR4 顶上） |
+| 栈（已 push origin） | `execute-plan/6a629cdc-pr-1-…` → pr-2 → pr-5 → pr-3 → pr-4 |
+| `origin/main` | 仍是改造前（`d2777ea`） |
+| 用例正文 | 在本机 **`data/baa.sqlite`**，**不在 git** |
+
+本地跑：`pnpm build && pnpm dev`。设置 → 会话与执行 → **滚动步骤优先 Playwright（实验）**。未开则滚动/下拉/短点击仍走 Midscene。业务 UI 的 Ant 前缀是 **`susar-`**（`.susar-input` / `.susar-select` / `.susar-modal`），不是默认 `ant-`。
+
+### 文档 PR 计划对照
+
+| 文档项 | 状态 |
+|--------|------|
+| PR1 元数据 + `ui_exec_policy` 三态、不 seed | **已做** |
+| PR2 scroll-until（容器 `scrollTop`，禁止裸 `scrollIntoViewIfNeeded`） | **已做** |
+| PR3 Assets/import/generate 偏向 until | **已做** |
+| PR4 引号 click / 可见消失 / 短 input / URL wait | **已做** |
+| PR5 工作台/Runs backend 与 VL 计数 | **已做** |
+| **PR2.1** 翻 `STAGE_DEFAULT=playwright_first` | **未做**（要真实弹窗 until 步 `modelCalls=0`） |
+| 文档「刻意不做」：Alt D until 循环、iframe/shadow、CI daemon | **仍不做** |
+
+### 文档之后补上的能力（原文 v1 未写或写了「下拉必 VL」）
+
+| 能力 | 入口 |
+|------|------|
+| 保存/粘贴/Jira/生成：只读+默认值 → `assertDom.fields`；`点击保存` → `点击「保存」` | `packages/schema/src/field-state.ts`，`promoteCaseYamlSteps` 在 `services` create/update |
+| Assets 每步绿/灰预览（将走 PW / VL） | `previewFormStep` + `AssetsPage` |
+| `assertDom.fields`：`name` / `value` / `disabled` / `readonly`，失败不回退 VL | `dom-assert.ts`；按 **精确 label** 找 `[class*='form-item']` 再找 `input` / `.susar-input` |
+| 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606` | `parseDropdownAct` + `tryDropdownSelect`。**第一个可见 / 多选 / 复合「选完再保存」仍 VL** |
+
+### 本机两条用例（SQLite）
+
+- `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang` 已拆步：短点击、精确类型/项目编号、滚动、只读 fields。
+- `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` 短滚动门禁。
+- 仍 VL：第一个可见的中心/项目、化合物多选、填日期/填完整必填。
+
+### 下一轮建议（按序）
+
+1. 开实验开关跑上述两条，确认绿步 `_exec.modelCalls=0`；until 与精确下拉稳定后再做 **PR2.1**。
+2. 可选：模糊下拉要精确编号才能改；日期控件 Playwright 另开。
+3. 可选：把 `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库。
+4. 不要做：换 Playwright Test runner、seed `ui_exec_policy`、无密钥跑 midscene。
+
+### 新会话最小上下文
+
+```
+仓：/Users/zhangkang/Documents/learn/business-acceptance-agent
+分支：feat/authoring-compile-preview
+文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
+前缀：susar- 不是 ant-
+开关：ui_exec_policy=playwright_first（未翻 STAGE_DEFAULT）
+待做：PR2.1 门禁；模糊下拉/填表仍 VL；文档后补能力尚未合进 main
+```
 
 ---
 
@@ -1071,7 +1133,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 2. **Playwright-first + Midscene fallback，而不是双 runner。** 路由关在 `MidsceneUiDriver`，skill/YAML 稳定。
 3. **有 `until` 才改变滚动语义。** 无 `until` 的 `singleAction` 在任何 policy 下都是今日 `aiScroll`（真兼容）。
 4. **不新增一等 step 类型。** 用更聪明的 driver + 现有 `assertDom` / `scroll` / `input` / `wait`。
-5. **「是否简单」用冻结启发式，不用第二套 LLM。** v1 act = 整句「点击「引号」」；歧义不猜。OQ1 关闭。
+5. **「是否简单」用冻结启发式，不用第二套 LLM。** v1 act = 整句「点击「引号」」；歧义不猜。OQ1 关闭。**后续补丁：** 另增 `parseDropdownAct`——仅当能抽出字段 + **精确选项** 才开下拉点唯一项；「第一个可见 / 多选 / 复合填写」仍 VL。
 6. **`assertDom` / screenshot / wait.ms 永不打模型。** `query` v1 总是模型。有 `for` 时 `ms` 只当 timeout。
 7. **观测走 `payload_json._exec`，不加列。** 唯一写路径：`verifyCase` pass/fail → `event.exec` → pipeline 写回。screenshot save/restore。
 8. **回滚 key = `ui_exec_policy`，与 `ui_driver_mode` 正交。** **不 seed**。unset = `stageDefault`。Settings 三态 `follow_default` **必须** PUT `""` / `clear_ui_exec_policy`（禁止 omit），否则清不掉已存选择。禁止用 noop 冒充验收。
@@ -1080,7 +1142,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 11. **Jira 导入补 `promoteScrollSteps`。**
 12. **`resolveUi` 仍要 Midscene 密钥；只延迟 `ensureAgent`。** 方法开头禁止无条件 `ensureAgent`。无 HTML ≠ 无密钥可跑。
 13. **元数据用 `lastExec` + `getLastExec`，不改 `Promise<void>`。** 每个公开方法用局部 `exec` + **本方法** `finally` 赋值。子路径（含 `runScrollUntil`）**只 return** `UiStepExecMeta`，禁止 `ctx.setExec` / 写 `this.lastExec`。
-14. **`stageDefault` 在 PR2 fixture 之后仍为 `midscene_only`。** 翻成 `playwright_first` 只在真实弹窗 until 步 `modelCalls=0`（PR2.1 或 PR4）。
+14. **`stageDefault` 在 PR2 fixture 之后仍为 `midscene_only`。** 翻成 `playwright_first` 只在真实弹窗 until 步 `modelCalls=0`（**PR2.1 仍未做**）。业务组件前缀按安装可以是 `susar-`（与 `ant-` / `el-` 并列）。
 
 ---
 
@@ -1088,7 +1150,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 
 增量、可独立合并。后一个 PR 依赖前一个的类型/settings，但不依赖未合并的行为开关。
 
-### PR1 — step 执行元数据 + `ui_exec_policy` 接线 + 测试
+### PR1 — step 执行元数据 + `ui_exec_policy` 接线 + 测试 — **已落地**
 
 - **标题：** `feat(exec): record step backend meta and add ui_exec_policy rollback flag`
 - **依赖：** 无
@@ -1111,7 +1173,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
   - `docs/DATA.md` §4.2、`docs/SPEC.md` §7.1
 - **说明：** 行为与现网一致（unset → `midscene_only`）。screenshot save/restore。单测：parse 优先级；follow_default 总是清空 key；已存 `playwright_first` → 改回 follow_default → key 空 → `STAGE_DEFAULT` 生效；`aiScroll` throw 后 `_exec` 是本步 scroll；再 screenshot 仍是该 scroll；assertDom backend=`playwright`。
 
-### PR2 — scroll-until Playwright（driver + browser fixture）
+### PR2 — scroll-until Playwright（driver + browser fixture） — **已落地**
 
 - **标题：** `feat(ui): scroll until visible via Playwright before Midscene`
 - **依赖：** PR1
@@ -1128,14 +1190,14 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 - **测例：** until 已在容器视口 → `_exec.strategy === "already-visible"` 且 `modelCalls === 0`（不是 `aiScroll`）；需容器内 `scrollTop`；rAF 后虚拟行挂载；dialog 不滚 page；wrap 为 scroller；drawer 壳；`midscene_only` **零** `incrementScroll`；无 until 的 singleAction **不**先增量。`runScrollUntil` / `scrollPlaywrightFirst` **return** meta，无 `setExec` / 无写 `lastExec`。
 - **说明：** **不**改 `stageDefault`。Settings 文案限「滚动步骤」。≥50% VL 不是退出标准。Alternative D 的 midscene until 循环 **不做**（P1 另开）。
 
-### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4）
+### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4） — **未做，下一轮优先**
 
 - **标题：** `chore(exec): default ui_exec_policy to playwright_first after dialog gate`
 - **依赖：** PR2 + 手工/录制「antd 弹窗 until `modelCalls=0`」
 - **影响：** `STAGE_DEFAULT` 常量、Settings 默认选中态、`docs/DATA.md`、`docs/SPEC.md`、README 一句
 - **说明：** 仍不 seed。只影响 unset。
 
-### PR3 — Assets 表单 + import/generate 偏向 until
+### PR3 — Assets 表单 + import/generate 偏向 until — **已落地**
 
 - **标题：** `feat(assets): author scroll-until first; stop encouraging distance`
 - **依赖：** PR2（避免表单教 until 而 runner 仍事后 `aiWaitFor`——在 `midscene_only` 默认下手选 policy 才能吃到新语义）
@@ -1148,7 +1210,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
   - `packages/sources/src/jira/normalize.ts` + `normalize.test.ts`（`promoteScrollSteps`；粘贴路径已有，仅 Jira 缺）
 - **说明：** 不改 runner。旧表单 round-trip。
 
-### PR4 — assert / wait / input / 引号 click
+### PR4 — assert / wait / input / 引号 click — **已落地**（下拉精确选项见后补 PR6）
 
 - **标题：** `feat(ui): Playwright-first assert, wait, input, and quoted click`
 - **依赖：** PR1；**必须在 PR2 之后**（复用已落地的 `extractQuotedName` / `extractUntilRef` / `visibleCount`）
@@ -1157,7 +1219,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
   - `packages/drivers/src/ui/midscene-ui-driver.ts`（`act`/`input`/`assert`/`wait` 同样局部 `exec`+`finally`；去掉开头 `ensureAgent`；`input("")` 先 DOM）
 - **说明：** 复合/下拉/无引号 click 不尝试 DOM。`query` 不动。`midscene_only` 跳过 PW。可与 PR2.1 同 PR 翻默认（若弹窗门禁已过）。
 
-### PR5 — 工作台 / 运行记录展示 backend 与 VL 次数
+### PR5 — 工作台 / 运行记录展示 backend 与 VL 次数 — **已落地**
 
 - **标题：** `feat(workbench): show step backend and per-run VL call counts`
 - **依赖：** PR1 数据；数字在 PR2/PR4 后才有意义
@@ -1169,14 +1231,22 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
   - `apps/web/src/pages/RunsPage.tsx`、`WorkbenchPage.tsx`
 - **说明：** 无迁移。旧 run 无徽章。无 Midscene HTML：「无视觉报告（本轮未调用 VL）」。PR1 日志已独立可用。
 
+### PR6 — 编写期改写 + assertDom.fields + 精确下拉（文档后补，已在 `feat/authoring-compile-preview`）
+
+- **标题：** `feat(authoring): compile field-state / preview backends; exact dropdown via Playwright`
+- **依赖：** PR4
+- **已含：** `field-state.ts`、`dropdown-act.ts`、`assertDom.fields`、susar 选择器、Assets 预览徽章
+- **说明：** 原 PR4「下拉不尝试 DOM」被精确选项路径打破；模糊下拉仍 VL。
+
 ### 刻意不做（P1，避免遗忘）
 
 - Alternative D：`midscene_only` 下 until 短循环 `aiScroll`+`aiWaitFor`
-- 无引号「点击保存」（PR4.1）
+- 无引号「点击保存」作运行期白名单（保存时 `promoteQuotedClicks` 已补引号）
 - iframe / shadow 穿越
 - CI 调 daemon
+- 「第一个可见 / 多选」下拉的 Playwright（禁止 `.first()`）
 
 ---
 
-*文档版本：v4 draft · 2026-08-17 · 评审修订：runScrollUntil 只 return meta；follow_default 必须 PUT 空串/clear。*
+*文档版本：v5 · 2026-08-18 · v4 评审修订保留；补落地状态、PR6 后补、PR2.1 仍待门禁。*
 

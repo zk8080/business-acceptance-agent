@@ -784,5 +784,45 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
       },
       30_000,
     );
+
+    it(
+      "assertDom fields finds susar-input by exact form label (disabled + value)",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <input class="susar-input" value="219606" />
+               </div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务类型</label></div>
+               <div class="susar-form-item-control">
+                 <input class="susar-input susar-input-disabled" disabled value="汇总分发" />
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(page, "midscene_only", stubAgent({}));
+            await ui.assertDom({
+              scope: "生成任务",
+              mustShow: ["生成任务类型"],
+              fields: [
+                {
+                  name: "生成任务类型",
+                  value: "汇总分发",
+                  disabled: true,
+                },
+              ],
+            });
+            expect(ui.getLastExec()?.backend).toBe("playwright");
+            expect(ui.getLastExec()?.modelCalls).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
   },
 );

@@ -20,17 +20,21 @@ const HINT_STOP = /弹窗|对话框|表单区域|区域|modal|dialog|抽屉|draw
 
 const OVERLAY_SELECTORS = [
   ".ant-modal-wrap:not([style*='display: none']) .ant-modal",
+  ".susar-modal-wrap:not([style*='display: none']) .susar-modal",
   ".ant-modal",
+  ".susar-modal",
   ".el-dialog",
   ".el-overlay-dialog .el-dialog",
   ".ant-drawer.ant-drawer-open",
+  ".susar-drawer.susar-drawer-open",
   ".ant-drawer-content",
+  ".susar-drawer-content",
   ".el-drawer",
   "[role='dialog']",
 ];
 
 const OVERLAY_CLOSEST =
-  '[role="dialog"], .ant-modal, .ant-modal-wrap, .ant-drawer, .ant-drawer-wrap, .ant-drawer-content, .el-dialog, .el-drawer, .el-overlay, .el-overlay-dialog';
+  '[role="dialog"], .ant-modal, .ant-modal-wrap, .susar-modal, .susar-modal-wrap, .ant-drawer, .ant-drawer-wrap, .ant-drawer-content, .susar-drawer, .susar-drawer-wrap, .susar-drawer-content, .el-dialog, .el-drawer, .el-overlay, .el-overlay-dialog';
 
 export async function yieldFrame(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -118,7 +122,7 @@ async function markScrollContainer(
     add(shellEl);
     shellEl
       .querySelectorAll(
-        ".ant-modal-body, .el-dialog__body, .ant-drawer-body, .el-drawer__body",
+        ".ant-modal-body, .susar-modal-body, .el-dialog__body, .ant-drawer-body, .susar-drawer-body, .el-drawer__body",
       )
       .forEach(add);
 
@@ -130,7 +134,9 @@ async function markScrollContainer(
     }
 
     document
-      .querySelectorAll(".ant-modal-wrap, .ant-drawer-wrap, .el-overlay")
+      .querySelectorAll(
+        ".ant-modal-wrap, .susar-modal-wrap, .ant-drawer-wrap, .susar-drawer-wrap, .el-overlay",
+      )
       .forEach((w: any) => {
         if (w.contains(shellEl) || shellEl.contains(w)) add(w);
       });
@@ -181,7 +187,9 @@ export async function resolveScrollContainer(
   if (formHint) {
     const overlay = await firstVisibleOverlayShell(page);
     if (overlay) return markScrollContainer(page, overlay, true);
-    const formHit = await firstVisibleLocator(page.locator("form, .ant-form"));
+    const formHit = await firstVisibleLocator(
+      page.locator("form, .ant-form, .susar-form"),
+    );
     if (formHit) return markScrollContainer(page, formHit, false);
   }
 

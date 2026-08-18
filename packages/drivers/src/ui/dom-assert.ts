@@ -100,7 +100,9 @@ export async function resolveDomScope(
 
   const modalSelectors = [
     ".ant-modal-wrap:not([style*='display: none']) .ant-modal",
+    ".susar-modal-wrap:not([style*='display: none']) .susar-modal",
     ".ant-modal:visible",
+    ".susar-modal:visible",
     ".el-dialog:visible",
     ".el-overlay-dialog .el-dialog",
     "[class*='modal']:visible",
@@ -143,26 +145,68 @@ async function uniqueVisibleIn(
   return "miss";
 }
 
+const FORM_ITEM_SEL = "[class*='form-item'], .el-form-item";
+const FORM_LABEL_SEL =
+  "[class*='form-item-label'], [class*='form-item__label'], label";
+const FORM_CONTROL_SEL =
+  "input:not([type='hidden']), textarea, [class*='-input'], [class*='-select'], [class*='-picker'], [role='combobox']";
+
+async function formItemLabelText(item: Locator): Promise<string> {
+  const label = item.locator(FORM_LABEL_SEL).first();
+  if ((await label.count().catch(() => 0)) === 0) return "";
+  return (await label.innerText().catch(() => "")).trim();
+}
+
+async function controlInFormItem(item: Locator): Promise<Locator | null> {
+  const inputs = item.locator("input:not([type='hidden']), textarea");
+  const inputHit = await uniqueVisibleIn(inputs);
+  if (inputHit !== "miss" && inputHit !== "ambiguous") return inputHit;
+  // Disabled antd/susar Input is still a real <input>; if not "visible"
+  // (opacity/size), take the first input in this item.
+  if ((await inputs.count().catch(() => 0)) === 1) return inputs.first();
+
+  const widgets = item.locator(FORM_CONTROL_SEL);
+  const n = await widgets.count().catch(() => 0);
+  for (let i = 0; i < n; i++) {
+    const w = widgets.nth(i);
+    if (await w.isVisible().catch(() => false)) return w;
+  }
+  if (n === 1) return widgets.first();
+  return null;
+}
+
 async function findFieldControl(
   scope: Locator,
   name: string,
 ): Promise<Locator> {
-  const candidates = [
+  const named = [
     scope.getByLabel(name, { exact: true }),
-    scope.getByRole("combobox", { name, exact: true }),
     scope.getByRole("textbox", { name, exact: true }),
-    scope
-      .locator(".ant-form-item")
-      .filter({ hasText: name })
-      .locator(".ant-select, .ant-input, input, textarea, [role='combobox']"),
+    scope.getByRole("combobox", { name, exact: true }),
   ];
-  for (const loc of candidates) {
+  for (const loc of named) {
     const hit = await uniqueVisibleIn(loc);
     if (hit === "ambiguous") {
       throw new Error(`assertDom 字段「${name}」匹配到多个控件，未猜测`);
     }
     if (hit !== "miss") return hit;
   }
+
+  const items = scope.locator(FORM_ITEM_SEL);
+  const n = await items.count().catch(() => 0);
+  const matched: Locator[] = [];
+  for (let i = 0; i < Math.min(n, 80); i++) {
+    const item = items.nth(i);
+    const label = await formItemLabelText(item);
+    if (!labelMatchesField(label, name)) continue;
+    const control = await controlInFormItem(item);
+    if (control) matched.push(control);
+  }
+  if (matched.length > 1) {
+    throw new Error(`assertDom 字段「${name}」匹配到多个控件，未猜测`);
+  }
+  if (matched.length === 1) return matched[0]!;
+
   throw new Error(`assertDom 未找到字段「${name}」的控件`);
 }
 
@@ -171,7 +215,9 @@ function normValue(text: string): string {
 }
 
 async function readControlValue(control: Locator): Promise<string> {
-  const item = control.locator(".ant-select-selection-item");
+  const item = control.locator(
+    "[class*='-select-selection-item'], .ant-select-selection-item",
+  );
   if ((await item.count().catch(() => 0)) > 0) {
     const t = await item.first().innerText().catch(() => "");
     if (t.trim()) return normValue(t);
@@ -196,7 +242,11 @@ async function controlIsDisabled(control: Locator): Promise<boolean> {
   const aria = await control.getAttribute("aria-disabled").catch(() => null);
   if (aria === "true") return true;
   const disabled = await control.evaluate((el: { closest: (s: string) => unknown; matches: (s: string) => boolean; querySelector: (s: string) => { disabled?: boolean; readOnly?: boolean } | null }) => {
-    if (el.closest(".ant-select-disabled, .ant-input-disabled, .ant-picker-disabled")) {
+    if (
+      el.closest(
+        "[class*='-input-disabled'], [class*='-select-disabled'], [class*='-picker-disabled']",
+      )
+    ) {
       return true;
     }
     const input = el.matches("input,textarea,select")

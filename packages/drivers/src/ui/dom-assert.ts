@@ -46,7 +46,13 @@ export async function collectVisibleFormLabels(
       const el = loc.nth(i);
       try {
         if (!(await el.isVisible())) continue;
-        const raw = (await el.innerText()).trim();
+        const raw = (
+          await el
+            .evaluate((node: { innerText?: string; textContent?: string | null }) =>
+              String(node.innerText || node.textContent || "").trim(),
+            )
+            .catch(() => "")
+        ).trim();
         if (!raw || raw.length > 80) continue;
         const key = normalizeLabelText(raw);
         if (!key || seen.has(key)) continue;
@@ -145,19 +151,44 @@ async function uniqueVisibleIn(
   return "miss";
 }
 
-const FORM_ITEM_SEL = "[class*='form-item'], .el-form-item";
+/**
+ * Form.Item *root* only. `[class*='form-item']` also hits
+ * `*-form-item-row` / `-label` / `-control` / `-control-input` and
+ * double-matches one field as two controls.
+ */
+const FORM_ITEM_SEL =
+  "[class$='-form-item'], [class*='-form-item '], .el-form-item";
 const FORM_LABEL_SEL =
-  "[class*='form-item-label'], [class*='form-item__label'], label";
+  "[class$='-form-item-label'], [class*='-form-item-label '], [class*='form-item__label'], label";
 const FORM_CONTROL_SEL =
   "input:not([type='hidden']), textarea, [class*='-input'], [class*='-select'], [class*='-picker'], [role='combobox']";
 
 async function formItemLabelText(item: Locator): Promise<string> {
   const label = item.locator(FORM_LABEL_SEL).first();
   if ((await label.count().catch(() => 0)) === 0) return "";
-  return (await label.innerText().catch(() => "")).trim();
+  // evaluate: innerText() waits for actionability (default 30s). After
+  // another Select closes, labels keep shifting and each item burned 30s
+  // (生成任务的项目 hung ~5min).
+  const text = await label
+    .evaluate((el: { innerText?: string; textContent?: string | null }) =>
+      String(el.innerText || el.textContent || "").trim(),
+    )
+    .catch(() => "");
+  return text;
 }
 
+/** Token `*-select` / `*-picker`, not `*-select-selection-search-input`. */
+const SELECT_OR_PICKER_SHELL =
+  "[class$='-select'], [class*='-select '], [class$='-picker'], [class*='-picker '], [class$='-cascader'], [class*='-cascader ']";
+
 async function controlInFormItem(item: Locator): Promise<Locator | null> {
+  // Prefer the Select/Picker shell. The inner type=search input is empty;
+  // the displayed value lives on `*-select-selection-item`.
+  const shells = item.locator(SELECT_OR_PICKER_SHELL);
+  const shellHit = await uniqueVisibleIn(shells);
+  if (shellHit !== "miss" && shellHit !== "ambiguous") return shellHit;
+  if ((await shells.count().catch(() => 0)) === 1) return shells.first();
+
   const inputs = item.locator("input:not([type='hidden']), textarea");
   const inputHit = await uniqueVisibleIn(inputs);
   if (inputHit !== "miss" && inputHit !== "ambiguous") return inputHit;
@@ -175,6 +206,27 @@ async function controlInFormItem(item: Locator): Promise<Locator | null> {
   return null;
 }
 
+async function dedupeLocators(locs: Locator[]): Promise<Locator[]> {
+  const unique: Locator[] = [];
+  for (const loc of locs) {
+    let dup = false;
+    for (const prev of unique) {
+      const prevHandle = await prev.elementHandle().catch(() => null);
+      if (!prevHandle) continue;
+      const same = await loc
+        .evaluate((el, other) => el === other, prevHandle)
+        .catch(() => false);
+      await prevHandle.dispose().catch(() => undefined);
+      if (same) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) unique.push(loc);
+  }
+  return unique;
+}
+
 export async function findFieldControl(
   scope: Locator,
   name: string,
@@ -186,9 +238,9 @@ export async function findFieldControl(
   ];
   for (const loc of named) {
     const hit = await uniqueVisibleIn(loc);
-    if (hit === "ambiguous") {
-      throw new Error(`assertDom 字段「${name}」匹配到多个控件，未猜测`);
-    }
+    // Ambiguous a11y names (wrapper + input, or form-item-row echo):
+    // let the exact Form.Item root disambiguate.
+    if (hit === "ambiguous") continue;
     if (hit !== "miss") return hit;
   }
 
@@ -197,15 +249,17 @@ export async function findFieldControl(
   const matched: Locator[] = [];
   for (let i = 0; i < Math.min(n, 80); i++) {
     const item = items.nth(i);
+    if (!(await item.isVisible().catch(() => false))) continue;
     const label = await formItemLabelText(item);
     if (!labelMatchesField(label, name)) continue;
     const control = await controlInFormItem(item);
     if (control) matched.push(control);
   }
-  if (matched.length > 1) {
+  const unique = await dedupeLocators(matched);
+  if (unique.length > 1) {
     throw new Error(`assertDom 字段「${name}」匹配到多个控件，未猜测`);
   }
-  if (matched.length === 1) return matched[0]!;
+  if (unique.length === 1) return unique[0]!;
 
   throw new Error(`assertDom 未找到字段「${name}」的控件`);
 }
@@ -214,26 +268,77 @@ function normValue(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-async function readControlValue(control: Locator): Promise<string> {
-  const item = control.locator(
-    "[class*='-select-selection-item'], .ant-select-selection-item",
-  );
-  if ((await item.count().catch(() => 0)) > 0) {
-    const t = await item.first().innerText().catch(() => "");
-    if (t.trim()) return normValue(t);
-  }
-  const handle = control;
-  const typed = await handle
-    .evaluate((el: { matches: (s: string) => boolean; querySelector: (s: string) => { value?: string } | null; textContent: string | null }) => {
+/**
+ * Displayed value of an antd/susar Select/Input.
+ *
+ * Label/`getByRole('combobox')` land on the inner search `<input value="">`.
+ * The visible option is a sibling `*-select-selection-item` (or its `title`).
+ * `closest('[class*="-select"]')` is wrong: the input class itself contains
+ * `-select`. Walk class tokens that *end* with `-select`.
+ */
+type DomNode = {
+  classList: Iterable<string>;
+  parentElement: DomNode | null;
+  querySelectorAll: (s: string) => Iterable<DomNode>;
+  querySelector: (s: string) => { value?: string } | null;
+  matches: (s: string) => boolean;
+  getAttribute: (name: string) => string | null;
+  textContent: string | null;
+  value?: string;
+};
+
+export async function readControlValue(control: Locator): Promise<string> {
+  const fromSelect = await control
+    .evaluate((el: DomNode): string | null => {
+      const tokenEndsSelect = (node: DomNode): boolean => {
+        for (const c of node.classList) {
+          if (/(^|-)select$/.test(c)) return true;
+        }
+        return false;
+      };
+      let root: DomNode | null = el;
+      while (root && !tokenEndsSelect(root)) {
+        root = root.parentElement;
+      }
+      if (!root) return null;
+      const items: DomNode[] = [];
+      for (const node of root.querySelectorAll("*")) {
+        let isItem = false;
+        for (const c of node.classList) {
+          if (
+            /select-selection-item$/.test(c) ||
+            /select-selection-selected$/.test(c)
+          ) {
+            isItem = true;
+            break;
+          }
+        }
+        if (isItem) items.push(node);
+      }
+      return items
+        .map((node) => {
+          const title = node.getAttribute("title");
+          const text =
+            (title && title.trim()) || (node.textContent ?? "").trim();
+          return text.replace(/\s+/g, " ").trim();
+        })
+        .filter(Boolean)
+        .join("、");
+    })
+    .catch(() => null);
+  if (fromSelect != null) return normValue(fromSelect);
+
+  const typed = await control
+    .evaluate((el: DomNode) => {
       const input = el.matches("input,textarea")
-        ? (el as { value?: string })
+        ? el
         : el.querySelector("input,textarea");
       if (input && input.value != null) return String(input.value);
       return (el.textContent ?? "").trim();
     })
     .catch(() => "");
   if (typed.trim()) return normValue(typed);
-  const asInput = await handle.inputValue().catch(() => "");
+  const asInput = await control.inputValue().catch(() => "");
   return normValue(asInput);
 }
 

@@ -1,5 +1,6 @@
 import type { CaseStep, CaseYaml } from "./case.js";
 import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
+import { parseCheckboxAct } from "./checkbox-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
@@ -327,12 +328,22 @@ export function previewFormStep(
     };
   }
 
+  if (parseCheckboxAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "勾选/取消勾选唯一 checkbox，不打视觉模型。"
+        : "打开实验开关后，精确勾选走 Playwright。",
+    };
+  }
+
   if (parseDropdownAct(action)) {
     return {
       backend: pf ? "playwright" : "midscene",
       label: pf ? "将走 Playwright" : "将走视觉模型",
       hint: pf
-        ? "能解析出字段和精确选项，打开下拉后点唯一项。"
+        ? "能解析出字段和精确选项，打开下拉后先筛选再点唯一项。"
         : "打开实验开关后，精确选项的下拉走 Playwright。",
     };
   }
@@ -340,7 +351,7 @@ export function previewFormStep(
     return {
       backend: "midscene",
       label: "将走视觉模型",
-      hint: "选项不唯一（第一个可见/多选）或句式太复合，仍走视觉模型。",
+      hint: "选项不唯一（第一个可见/任意一个）或未写精确选项名，仍走视觉模型。",
     };
   }
 

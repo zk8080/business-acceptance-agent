@@ -345,7 +345,6 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
 
   it("midscene_only skips PW for act (spy)", async () => {
     const tryClick = vi.spyOn(locators, "tryQuotedClick");
-    const route = vi.spyOn(locators, "routeAct");
     const aiAct = vi.fn(async () => undefined);
     const ui = new TestDriver(
       stubAgent({ aiAct }),
@@ -354,8 +353,8 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
     );
     await ui.act("点击「保存」");
     expect(tryClick).not.toHaveBeenCalled();
-    expect(route).not.toHaveBeenCalled();
     expect(aiAct).toHaveBeenCalledOnce();
+    expect(aiAct).toHaveBeenCalledWith(expect.stringMatching(/只点击/));
     expect(ui.getLastExec()).toEqual({
       backend: "midscene",
       modelCalls: 1,
@@ -408,43 +407,40 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
     });
   });
 
-  it("lastExec after PW miss + VL throw is playwright_then_midscene (act)", async () => {
+  it("quoted click miss does not fall back to aiAct", async () => {
     vi.spyOn(locators, "tryQuotedClick").mockResolvedValue("miss");
-    const aiAct = vi.fn(async () => {
-      throw new Error("aiAct boom");
-    });
+    const aiAct = vi.fn(async () => undefined);
     const ui = new TestDriver(
       stubAgent({ aiAct }),
       fakePage(),
       "playwright_first",
     );
-    await expect(ui.act("点击「保存」")).rejects.toThrow(/aiAct boom/);
-    expect(aiAct).toHaveBeenCalledOnce();
+    await expect(ui.act("点击「保存」")).rejects.toThrow(/未找到可点击的「保存」/);
+    expect(aiAct).not.toHaveBeenCalled();
     expect(ui.getLastExec()).toEqual({
-      backend: "playwright_then_midscene",
-      modelCalls: 1,
-      strategy: "aiAct",
+      backend: "playwright",
+      modelCalls: 0,
+      strategy: "quoted-click",
       fallbackReason: "locator-miss",
     });
   });
 
-  it("helper throw then VL throw still records lastExec after the VL call", async () => {
+  it("quoted click helper throw does not fall back to aiAct", async () => {
     vi.spyOn(locators, "tryQuotedClick").mockRejectedValue(
       new Error("strict mode"),
     );
-    const aiAct = vi.fn(async () => {
-      throw new Error("aiAct after helper");
-    });
+    const aiAct = vi.fn(async () => undefined);
     const ui = new TestDriver(
       stubAgent({ aiAct }),
       fakePage(),
       "playwright_first",
     );
-    await expect(ui.act("点击「保存」")).rejects.toThrow(/aiAct after helper/);
-    expect(aiAct).toHaveBeenCalledOnce();
-    expect(ui.getLastExec()?.backend).toBe("playwright_then_midscene");
-    expect(ui.getLastExec()?.modelCalls).toBe(1);
-    expect(ui.getLastExec()?.strategy).toBe("aiAct");
+    await expect(ui.act("点击「保存」")).rejects.toThrow(/未找到可点击的「保存」/);
+    expect(aiAct).not.toHaveBeenCalled();
+    expect(ui.getLastExec()?.backend).toBe("playwright");
+    expect(ui.getLastExec()?.modelCalls).toBe(0);
+    expect(ui.getLastExec()?.strategy).toBe("quoted-click");
+    expect(ui.getLastExec()?.fallbackReason).toBe("locator-miss");
   });
 
   it("veto act never tries DOM and lastExec is midscene", async () => {
@@ -640,6 +636,203 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "quoted click hits antd spaced 「保 存」 in modal footer, not Midscene",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <button type="button">页面保存</button>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-modal-body">表单</div>
+             <div class="susar-modal-footer">
+               <button type="button">取 消</button>
+               <button type="button" id="ok"><span>保 存</span></button>
+             </div>
+           </div>
+           <script>
+             document.getElementById("ok").onclick = () => {
+               document.body.dataset.saved = "1";
+             };
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「保存」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "quoted-click",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("body").getAttribute("data-saved")).toBe(
+              "1",
+            );
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "勾选「邮件」 checks the unique checkbox in a susar group",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>汇总文件要求</label></div>
+               <div class="susar-form-item-control">
+                 <label class="susar-checkbox-wrapper">
+                   <input type="checkbox" class="susar-checkbox-input" />
+                   <span>递交信</span>
+                 </label>
+                 <label class="susar-checkbox-wrapper">
+                   <input type="checkbox" class="susar-checkbox-input" id="mail" />
+                   <span>邮件</span>
+                 </label>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("在「汇总文件要求」中勾选「邮件」和「递交信」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "checkbox",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#mail").isChecked()).toBe(true);
+            expect(
+              await page.locator("input.susar-checkbox-input").first().isChecked(),
+            ).toBe(true);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "scoped 勾选 does not wait 30s on unlabeled form-items",
+      async () => {
+        const extras = Array.from(
+          { length: 12 },
+          () => `<div class="susar-form-item"><div class="susar-form-item-control"></div></div>`,
+        ).join("");
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog">
+             ${extras}
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>汇总文件要求</label></div>
+               <label class="susar-checkbox-wrapper">
+                 <input type="checkbox" id="mail" />
+                 <span>邮件</span>
+               </label>
+             </div>
+           </div>`,
+          async (page) => {
+            const t0 = Date.now();
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({}),
+            );
+            await ui.act("在「汇总文件要求」中勾选「邮件」");
+            expect(Date.now() - t0).toBeLessThan(4_000);
+            expect(await page.locator("#mail").isChecked()).toBe(true);
+          },
+        );
+      },
+      15_000,
+    );
+
+    it(
+      "勾选 prefers label.susar-checkbox-wrapper over stray text",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>汇总文件要求</label></div>
+               <a href="#mail">邮件</a>
+               <div class="not-a-box">邮件</div>
+               <label class="susar-checkbox-wrapper">
+                 <input type="checkbox" id="mail" />
+                 <span>邮件</span>
+               </label>
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({}),
+            );
+            await ui.act("在「汇总文件要求」中勾选「邮件」");
+            expect(await page.locator("#mail").isChecked()).toBe(true);
+            expect(page.url()).not.toMatch(/#mail/);
+          },
+        );
+      },
+      15_000,
+    );
+
+    it(
+      "after a titled dialog, 点击「生成任务」 hits the page toolbar not the title",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <button type="button" id="open">生成任务</button>
+           <div role="dialog" aria-label="生成任务" id="dlg">
+             <h2>生成任务</h2>
+             <div class="susar-modal-footer">
+               <button type="button" id="ok">保 存</button>
+             </div>
+           </div>
+           <script>
+             document.getElementById("ok").onclick = () => {
+               document.getElementById("dlg").remove();
+               document.body.dataset.closed = "1";
+             };
+             document.getElementById("open").onclick = () => {
+               document.body.dataset.reopened = "1";
+             };
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「保存」");
+            await ui.assert({ instruction: "「保存」消失" });
+            await ui.act("点击「生成任务」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "quoted-click",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("body").getAttribute("data-reopened")).toBe(
+              "1",
+            );
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "input empty clears the unique labeled field before aiLocate",
       async () => {
         await withHtml(
@@ -795,7 +988,11 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
                <div class="susar-form-item-label"><label>类型</label></div>
                <div class="susar-form-item-control">
                  <div class="susar-select">
-                   <div class="susar-select-selector" id="type-sel">请选择</div>
+                   <div class="susar-select-selector" id="type-sel">
+                     <input type="search" class="susar-select-selection-search-input"
+                       style="opacity:0;width:0;height:0;border:0;padding:0" />
+                     请选择
+                   </div>
                  </div>
                </div>
              </div>
@@ -813,6 +1010,12 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
                  document.getElementById('type-sel').textContent = el.textContent;
                  document.getElementById('dd').style.display = 'none';
                };
+             });
+             document.addEventListener('keydown', (e) => {
+               if (e.key === 'Escape') {
+                 const dlg = document.querySelector('[role=dialog]');
+                 if (dlg) dlg.remove();
+               }
              });
            </script>`,
           async (page) => {
@@ -832,6 +1035,206 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             expect(await page.locator("#type-sel").innerText()).toBe(
               "按项目生成中心任务",
             );
+            expect(await page.getByRole("dialog").count()).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "exact multi dropdown clicks both unique options with modelCalls=0",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>化合物</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select susar-select-multiple">
+                   <div class="susar-select-selector" id="comp-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <span id="tags"></span>
+                     <span class="susar-select-selection-placeholder">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div class="susar-select-item" role="option" data-name="甲">甲</div>
+             <div class="susar-select-item" role="option" data-name="乙">乙</div>
+             <div class="susar-select-item" role="option" data-name="丙">丙</div>
+           </div>
+           <script>
+             const selected = [];
+             const dd = document.getElementById('dd');
+             const tags = document.getElementById('tags');
+             document.getElementById('comp-sel').onclick = () => {
+               dd.style.display = dd.style.display === 'none' ? 'block' : 'none';
+             };
+             document.querySelectorAll('.susar-select-item').forEach((el) => {
+               el.addEventListener('click', (e) => {
+                 e.stopPropagation();
+                 const name = el.getAttribute('data-name');
+                 if (!name || selected.indexOf(name) >= 0) return;
+                 selected.push(name);
+                 const span = document.createElement('span');
+                 span.className = 'susar-select-selection-item';
+                 span.setAttribute('title', name);
+                 span.textContent = name;
+                 tags.appendChild(span);
+               });
+             });
+             document.addEventListener('keydown', (e) => {
+               if (e.key === 'Escape') dd.style.display = 'none';
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("将「化合物」选择为「甲」和「乙」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            const titles = await page
+              .locator(".susar-select-selection-item")
+              .evaluateAll((els) => els.map((el) => el.getAttribute("title")));
+            expect(titles).toEqual(["甲", "乙"]);
+            expect(await page.locator("#dd").isVisible()).toBe(false);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "dropdown types filter then picks unique virtual option",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <input id="proj-search" type="search"
+                       class="susar-select-selection-search-input"
+                       style="min-width:48px;min-height:20px" />
+                     <span id="proj-shown">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div id="opts"></div>
+           </div>
+           <script>
+             const all = [
+               { id: 'CES01', label: 'CES01' },
+               { id: 'CES02', label: 'CES02' },
+               { id: '219606', label: '219606 项目A' },
+             ];
+             let q = '';
+             const render = () => {
+               const list = q
+                 ? all.filter((x) => x.label.indexOf(q) >= 0)
+                 : all.slice(0, 2);
+               document.getElementById('opts').innerHTML = list.map((x) =>
+                 '<div class="susar-select-item" role="option" data-id="' +
+                 x.id + '">' + x.label + '</div>'
+               ).join('');
+               document.querySelectorAll('.susar-select-item').forEach((el) => {
+                 el.onclick = () => {
+                   document.getElementById('proj-shown').textContent = el.textContent;
+                   document.getElementById('dd').style.display = 'none';
+                 };
+               });
+             };
+             document.getElementById('proj-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+               render();
+             };
+             document.getElementById('proj-search').addEventListener('input', (e) => {
+               q = e.target.value;
+               render();
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "在弹窗中操作「项目」选择框：打开选项并明确选择试验编号 219606",
+            );
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#proj-shown").innerText()).toBe(
+              "219606 项目A",
+            );
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "exact dropdown miss does not fall back to aiAct",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>化合物</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="comp-sel">请选择</div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div class="susar-select-item" role="option">丙</div>
+           </div>
+           <script>
+             document.getElementById('comp-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act("将「化合物」选择为「甲」和「乙」"),
+            ).rejects.toThrow(/未找到下拉|不会回退视觉模型/);
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+              fallbackReason: "locator-miss",
+            });
           },
         );
       },
@@ -872,6 +1275,174 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             });
             expect(ui.getLastExec()?.backend).toBe("playwright");
             expect(ui.getLastExec()?.modelCalls).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assertDom fields ignores nested form-item-row/control (antd) for 生成任务类型",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item susar-form-item-horizontal">
+               <div class="susar-row susar-form-item-row">
+                 <div class="susar-col susar-form-item-label">
+                   <label title="类型">类型</label>
+                 </div>
+                 <div class="susar-col susar-form-item-control">
+                   <div class="susar-form-item-control-input">
+                     <div class="susar-select susar-select-single">
+                       <div class="susar-select-selector">
+                         <span class="susar-select-selection-item">按项目生成中心任务</span>
+                       </div>
+                     </div>
+                   </div>
+                 </div>
+               </div>
+             </div>
+             <div class="susar-form-item susar-form-item-horizontal">
+               <div class="susar-row susar-form-item-row">
+                 <div class="susar-col susar-form-item-label">
+                   <label title="生成任务类型">生成任务类型</label>
+                 </div>
+                 <div class="susar-col susar-form-item-control">
+                   <div class="susar-form-item-control-input">
+                     <div class="susar-form-item-control-input-content">
+                       <input class="susar-input susar-input-disabled"
+                         disabled value="汇总分发" />
+                     </div>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(page, "midscene_only", stubAgent({}));
+            await ui.assertDom({
+              scope: "生成任务",
+              mustShow: ["生成任务类型"],
+              fields: [
+                {
+                  name: "生成任务类型",
+                  value: "汇总分发",
+                  disabled: true,
+                },
+              ],
+            });
+            expect(ui.getLastExec()?.backend).toBe("playwright");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assertDom fields still refuses two real fields with the same label",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务类型</label></div>
+               <input class="susar-input" value="汇总分发" />
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务类型</label></div>
+               <input class="susar-input" value="个例分发" />
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(page, "midscene_only", stubAgent({}));
+            await expect(
+              ui.assertDom({
+                fields: [{ name: "生成任务类型", value: "汇总分发" }],
+              }),
+            ).rejects.toThrow(/匹配到多个控件/);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assertDom fields reads susar-select selection-item, not empty search input",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label">
+                 <label for="type-search">类型</label>
+               </div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select susar-select-single">
+                   <div class="susar-select-selector">
+                     <span class="susar-select-selection-search">
+                       <input id="type-search" type="search"
+                         class="susar-select-selection-search-input"
+                         role="combobox" value="" />
+                     </span>
+                     <span class="susar-select-selection-item"
+                       title="按项目生成中心任务">按项目生成中心任务</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <input class="susar-input" value="219606" />
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(page, "midscene_only", stubAgent({}));
+            await ui.assertDom({
+              scope: "生成任务",
+              mustShow: ["类型"],
+              fields: [
+                { name: "类型", value: "按项目生成中心任务" },
+              ],
+            });
+            expect(ui.getLastExec()?.backend).toBe("playwright");
+            expect(ui.getLastExec()?.modelCalls).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assertDom fields treats select placeholder as empty",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label">
+                 <label for="type-search">类型</label>
+               </div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector">
+                     <input id="type-search" type="search"
+                       class="susar-select-selection-search-input" value="" />
+                     <span class="susar-select-selection-placeholder">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const ui = makeDriver(page, "midscene_only", stubAgent({}));
+            await expect(
+              ui.assertDom({
+                fields: [{ name: "类型", value: "按项目生成中心任务" }],
+              }),
+            ).rejects.toThrow(/实际为「\(空\)」/);
           },
         );
       },

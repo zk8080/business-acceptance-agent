@@ -202,6 +202,21 @@ describe("previewFormStep", () => {
     );
   });
 
+  it("marks 勾选「邮件」 as PW when policy is on", () => {
+    const step = {
+      key: "s",
+      kind: "step" as const,
+      action: "在「汇总文件要求」中勾选「邮件」",
+      expected: "",
+    };
+    expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
+      "playwright",
+    );
+    expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
+      "midscene",
+    );
+  });
+
   it("marks first-visible dropdown as midscene", () => {
     expect(
       previewFormStep({
@@ -211,6 +226,33 @@ describe("previewFormStep", () => {
           "在弹窗中操作「生成任务的中心」选择框：打开选项并选择列表中第一个可见的中心编号",
         expected: "",
       }).backend,
+    ).toBe("midscene");
+  });
+
+  it("marks exact multi dropdown as PW when policy is on", () => {
+    const step = {
+      key: "s",
+      kind: "step" as const,
+      action: "将「化合物」选择为「甲」和「乙」",
+      expected: "",
+    };
+    expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
+      "playwright",
+    );
+    expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
+      "midscene",
+    );
+    expect(
+      previewFormStep(
+        {
+          key: "s",
+          kind: "step",
+          action:
+            "在弹窗中操作「化合物」选择框：打开选项，可筛选后选择至少两个不同的化合物",
+          expected: "",
+        },
+        { policy: "playwright_first" },
+      ).backend,
     ).toBe("midscene");
   });
 });

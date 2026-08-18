@@ -3,6 +3,9 @@ import type { Locator } from "playwright-core";
 import {
   extractQuotedName,
   extractUntilRef,
+  isDismissControlRef,
+  literalClickInstruction,
+  looseNameRe,
   parseUrlSentence,
   routeAct,
   routeAssert,
@@ -116,6 +119,27 @@ const ACT_CORPUS: Array<{
   { n: 18, input: "点击「显示」", tryDom: true, ref: "显示" },
   { n: 19, input: "点击「更多字段」", tryDom: true, ref: "更多字段" },
 ];
+
+describe("looseNameRe / literalClickInstruction", () => {
+  it("matches antd spaced two-char buttons", () => {
+    expect(looseNameRe("保存").test("保存")).toBe(true);
+    expect(looseNameRe("保存").test("保 存")).toBe(true);
+    expect(looseNameRe("保存").test(" 保  存 ")).toBe(true);
+    expect(looseNameRe("保存").test("保存在")).toBe(false);
+    expect(looseNameRe("取消").test("取 消")).toBe(true);
+  });
+
+  it("tells VL a quoted click is one tap, not save-succeeded", () => {
+    expect(literalClickInstruction("保存")).toMatch(/只点击/);
+    expect(literalClickInstruction("保存")).toMatch(/不要重试/);
+  });
+
+  it("treats 保存/取消 as dismiss controls", () => {
+    expect(isDismissControlRef("保存")).toBe(true);
+    expect(isDismissControlRef("取 消")).toBe(true);
+    expect(isDismissControlRef("生成任务")).toBe(false);
+  });
+});
 
 describe("routeAct quoted-click corpus", () => {
   it.each(ACT_CORPUS)("$n $input", ({ input, tryDom, ref }) => {

@@ -15,19 +15,27 @@ import type {
 import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
-import { parseDropdownAct, parseFieldStateAssert } from "@baa/schema";
+import {
+  parseCheckboxAct,
+  parseDropdownAct,
+  parseFieldStateAssert,
+} from "@baa/schema";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
 import {
+  isDismissControlRef,
+  literalClickInstruction,
   routeAct,
   routeAssert,
   routeInputTarget,
   routeWaitFor,
   tryFillTarget,
   tryDropdownSelect,
+  tryCheckboxCheck,
   tryQuotedClick,
   tryUrlWait,
   tryVisibilityWait,
+  waitModalOverlayGone,
 } from "./locators.js";
 import {
   resolveHighConfidenceScrollContainer,
@@ -376,7 +384,11 @@ export class MidsceneUiDriver implements UiDriver {
   ): Promise<UiStepExecMeta> {
     const agent = await this.ensureAgent();
     this.markVl(exec, "aiAct", 1);
-    await this.runAiAct(agent, instruction);
+    const routed = routeAct(instruction);
+    const prompt = routed.tryDom
+      ? literalClickInstruction(routed.ref)
+      : instruction;
+    await this.runAiAct(agent, prompt);
     return exec;
   }
 
@@ -391,7 +403,7 @@ export class MidsceneUiDriver implements UiDriver {
         attempt = await tryDropdownSelect(
           this.requirePage(),
           dropdown.field,
-          dropdown.option,
+          dropdown.options,
         );
         if (attempt === "ok") {
           return {
@@ -403,10 +415,56 @@ export class MidsceneUiDriver implements UiDriver {
       } catch {
         attempt = "miss";
       }
-      exec.backend = "playwright_then_midscene";
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = "dropdown-select";
       exec.fallbackReason =
         attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
-      return this.actMidsceneOnly(instruction, exec);
+      const names = dropdown.options.map((n) => `「${n}」`).join("、");
+      const why =
+        attempt === "ambiguous"
+          ? `匹配到多个下拉选项（${names}），未猜测`
+          : `未找到下拉字段「${dropdown.field}」或选项 ${names}`;
+      throw new Error(
+        `${why}。写成「将「化合物」选择为「甲」和「乙」」；找不到或重名不会回退视觉模型。`,
+      );
+    }
+
+    const checkbox = parseCheckboxAct(instruction);
+    if (checkbox) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      let failed = checkbox.options[0] ?? "";
+      try {
+        for (const option of checkbox.options) {
+          failed = option;
+          attempt = await tryCheckboxCheck(this.requirePage(), option, {
+            group: checkbox.group,
+            checked: checkbox.checked,
+          });
+          if (attempt !== "ok") break;
+        }
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "checkbox",
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = "checkbox";
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      const why =
+        attempt === "ambiguous"
+          ? `匹配到多个勾选项「${failed}」，未猜测`
+          : `未找到勾选项「${failed}」`;
+      throw new Error(
+        `${why}。多个选项写成「勾选「邮件」和「递交信」」或拆成多步；不要写「至少两个」。`,
+      );
     }
 
     const routed = routeAct(instruction);
@@ -422,10 +480,21 @@ export class MidsceneUiDriver implements UiDriver {
     } catch {
       attempt = "miss";
     }
-    exec.backend = "playwright_then_midscene";
+    // Literal 「点击「保存」」 means tap once. aiAct treats it as "save
+    // succeeded" and replans through 必填 validation (40 cycles).
+    exec.backend = "playwright";
+    exec.modelCalls = 0;
+    exec.strategy = "quoted-click";
     exec.fallbackReason =
       attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
-    return this.actMidsceneOnly(instruction, exec);
+    const why =
+      attempt === "ambiguous"
+        ? `匹配到多个「${routed.ref}」，未猜测`
+        : `未找到可点击的「${routed.ref}」`;
+    throw new Error(
+      `${why}。这是精确单击，只找按钮/链接/勾选框，不会回退视觉模型。` +
+        `若要点 checkbox，请写「勾选「${routed.ref}」」。`,
+    );
   }
 
   protected async inputMidsceneOnly(
@@ -516,6 +585,9 @@ export class MidsceneUiDriver implements UiDriver {
           ASSERT_TIMEOUT_MS,
         );
         if (attempt === "ok") {
+          if (routed.kind === "hidden" && isDismissControlRef(routed.ref)) {
+            await waitModalOverlayGone(this.requirePage());
+          }
           return {
             backend: "playwright",
             modelCalls: 0,
@@ -570,6 +642,9 @@ export class MidsceneUiDriver implements UiDriver {
           timeout,
         );
         if (attempt === "ok") {
+          if (routed.kind === "hidden" && isDismissControlRef(routed.ref)) {
+            await waitModalOverlayGone(this.requirePage());
+          }
           return {
             backend: "playwright",
             modelCalls: 0,

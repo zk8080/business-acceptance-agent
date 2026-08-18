@@ -6,6 +6,8 @@ import {
   expandDropdownVerifySteps,
   looksLikeScrollAction,
   parseScrollHint,
+  promoteFieldStateAsserts,
+  promoteQuotedClicks,
   promoteScrollSteps,
   scrollStepFromText,
   suggestSlug,
@@ -88,16 +90,19 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
    - until 写字段名或可见文案（如「合同编号」），不必写「可见/字段」后缀。
    - distance 恒为 null，不要猜像素。
    - 不要输出 scrollType，除非用户明确要求滚到底/顶（scrollToBottom / scrollToTop）。
-5. **验证下拉字典 / 选值**（期望含「字典」「下拉」「筛选」「选中」等）时：
+5. **字段只读 / 禁用 / 默认值**（如「只读」「不可改」「默认「汇总分发」」）→ 不要写成空泛 assert。
+   - 写成 expected：「「生成任务类型」为「汇总分发」且不可改」这种带字段名的句子；保存时会收成 DOM 字段断言，不走视觉模型。
+   - 不要写「看起来不能改」「样式为只读」。
+6. **验证下拉字典 / 选值**（期望含「字典」「下拉」「筛选」「选中」等）时：
    - **打开下拉与选值合并为一步 act**，不要单独写「只展开不选」；
    - **禁止用 A/B/C/P 等占位字母当真实选项名**（模型会按字面去对截图）。应写「任意一个可见的试验编号」「与刚才不同的另一个选项」；若业务有固定编号再写真实值（如 CES02）；
    - expected 写「已有选中值（非空）」或「选中值已改变」，不要写「已选中试验编号 A」；
    - 若要验证「切换项目后中心字典刷新」：选一项目并选中心 → 改选另一项目 → 再选中心。
-6. 不要编造原文没有的业务期望。
-7. 始终包含 preconditions 中的 "session.ready"（若缺失请补上）。
-8. steps 至少 1 条可执行操作、滚动或期望。
-9. id 不要用空格；可用拼音或 case-时间戳风格。
-10. 只输出一个 JSON 对象。`;
+7. 不要编造原文没有的业务期望。
+8. 始终包含 preconditions 中的 "session.ready"（若缺失请补上）。
+9. steps 至少 1 条可执行操作、滚动或期望。
+10. id 不要用空格；可用拼音或 case-时间戳风格。
+11. 只输出一个 JSON 对象。`;
 
 function asDirection(v: unknown): ScrollDirection | undefined {
   if (v === "up" || v === "down" || v === "left" || v === "right") return v;
@@ -265,6 +270,8 @@ function coerceForm(
   const form = emptyCaseForm({ name, slug, preconditions, steps });
   // 二次：把仍写成 action 的滚动句提升为 scroll
   promoteScrollSteps(form);
+  promoteQuotedClicks(form);
+  promoteFieldStateAsserts(form);
   // 三次：字典/下拉断言强制「先展开再断言」
   expandDropdownVerifySteps(form);
   // ensure convertible

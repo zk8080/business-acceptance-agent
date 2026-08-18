@@ -36,6 +36,7 @@ export type {
   SessionStatusResult,
 } from "./session.js";
 export type {
+  AssertDomField,
   AssertDomParams,
   AssertParams,
   InputParams,

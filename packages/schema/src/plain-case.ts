@@ -1,6 +1,10 @@
 import { stringify as stringifyYaml } from "yaml";
 import type { CaseStep, CaseYaml } from "./case.js";
 import { CaseYamlSchema } from "./case.js";
+import {
+  promoteFieldStateAsserts,
+  promoteQuotedClicks,
+} from "./field-state.js";
 
 export type CaseFormStepKind = "step" | "scroll";
 
@@ -433,12 +437,19 @@ export function promoteScrollSteps(
  * - 有期望 → assert
  */
 export function formToCaseYaml(form: CaseFormModel): CaseYaml {
-  const name = form.name.trim() || form.slug.trim() || "未命名用例";
-  const slug = form.slug.trim() || suggestSlug(name);
-  const preconditions = [...form.preconditions.map((p) => p.trim()).filter(Boolean)];
+  const working: CaseFormModel = {
+    ...form,
+    steps: form.steps.map((s) => ({ ...s })),
+  };
+  promoteQuotedClicks(working);
+  promoteFieldStateAsserts(working);
+
+  const name = working.name.trim() || working.slug.trim() || "未命名用例";
+  const slug = working.slug.trim() || suggestSlug(name);
+  const preconditions = [...working.preconditions.map((p) => p.trim()).filter(Boolean)];
   const steps: CaseStep[] = [];
 
-  for (const row of form.steps) {
+  for (const row of working.steps) {
     if (row.kind === "scroll") {
       const target = row.scrollTarget?.trim();
       const until = row.scrollUntil?.trim();
@@ -470,20 +481,34 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
     // Round-trip assertDom encoded as form step
     if (/^DOM断言/i.test(action) || action.toLowerCase().startsWith("assertdom")) {
       const scopeMatch = action.match(/scope\s*=\s*([^\s；;]+)/i);
+      const fieldMatch = action.match(/field\s*=\s*([^\s；;]+)/i);
       const showMatch = expected.match(/应显示[：:]\s*([^；;]+)/);
       const hideMatch = expected.match(/应隐藏[：:]\s*([^；;]+)/);
+      const valueMatch = expected.match(/应取值[：:]\s*([^；;]+)/);
       const mustShow = showMatch?.[1]
         ? showMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
         : [];
       const mustHide = hideMatch?.[1]
         ? hideMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
         : [];
-      if (mustShow.length || mustHide.length) {
+      const fieldName = fieldMatch?.[1]?.trim();
+      const field =
+        fieldName &&
+        (valueMatch?.[1] || /应禁用/.test(expected) || /应只读/.test(expected))
+          ? {
+              name: fieldName,
+              ...(valueMatch?.[1] ? { value: valueMatch[1].trim() } : {}),
+              ...(/应禁用/.test(expected) ? { disabled: true } : {}),
+              ...(/应只读/.test(expected) ? { readonly: true } : {}),
+            }
+          : undefined;
+      if (mustShow.length || mustHide.length || field) {
         steps.push({
           assertDom: {
             ...(scopeMatch?.[1] ? { scope: scopeMatch[1] } : {}),
             ...(mustShow.length ? { mustShow } : {}),
             ...(mustHide.length ? { mustHide } : {}),
+            ...(field ? { fields: [field] } : {}),
           },
         });
         continue;
@@ -569,17 +594,22 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
       flushActOnly();
       const show = (step.assertDom.mustShow ?? []).join("、");
       const hide = (step.assertDom.mustHide ?? []).join("、");
+      const field = step.assertDom.fields?.[0];
       const scope = step.assertDom.scope ?? "弹窗";
+      const actionParts = [`DOM断言 scope=${scope}`];
+      if (field?.name) actionParts.push(`field=${field.name}`);
+      const expectedParts = [
+        show ? `应显示：${show}` : "",
+        hide ? `应隐藏：${hide}` : "",
+        field?.value ? `应取值：${field.value}` : "",
+        field?.disabled ? "应禁用" : "",
+        field?.readonly ? "应只读" : "",
+      ].filter(Boolean);
       steps.push({
         key: newKey(),
         kind: "step",
-        action: `DOM断言 scope=${scope}`,
-        expected: [
-          show ? `应显示：${show}` : "",
-          hide ? `应隐藏：${hide}` : "",
-        ]
-          .filter(Boolean)
-          .join("；"),
+        action: actionParts.join(" "),
+        expected: expectedParts.join("；"),
       });
       continue;
     }
@@ -791,6 +821,8 @@ export function importPlainTestCase(
 
   // 字典/下拉类期望：强制「先展开再断言」，否则视觉截图看不到选项
   expandDropdownVerifySteps(form, warnings);
+  promoteQuotedClicks(form, warnings);
+  promoteFieldStateAsserts(form, warnings);
 
   if (form.steps.length === 0) {
     // whole text as one precondition + one freeform act? better error

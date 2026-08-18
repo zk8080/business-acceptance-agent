@@ -2,6 +2,7 @@ export { ErrorCode, type ErrorCodeValue } from "./errors.js";
 export {
   CaseStatusSchema,
   CaseSourceTypeSchema,
+  AssertDomFieldSchema,
   CaseStepSchema,
   CaseYamlSchema,
   ScrollDirectionSchema,
@@ -40,6 +41,19 @@ export {
   type ScrollDirection,
   type ScrollType,
 } from "./plain-case.js";
+export {
+  inferFieldNameFromContext,
+  normalizeLabelText,
+  parseEncodedDomField,
+  parseFieldStateAssert,
+  previewFormStep,
+  promoteCaseYamlSteps,
+  promoteFieldStateAsserts,
+  promoteQuotedClicks,
+  type FieldStateAssert,
+  type StepPreview,
+  type StepPreviewBackend,
+} from "./field-state.js";
 export {
   OnCaseFailSchema,
   SuiteStatusSchema,

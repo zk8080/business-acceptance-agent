@@ -1,14 +1,8 @@
 import type { Locator, Page } from "playwright-core";
-import type { AssertDomParams } from "@baa/ports";
+import type { AssertDomField, AssertDomParams } from "@baa/ports";
+import { normalizeLabelText } from "@baa/schema";
 
-/** Normalize form label text for comparison. */
-export function normalizeLabelText(text: string): string {
-  return text
-    .replace(/\s+/g, "")
-    .replace(/[*:：:：]+$/g, "")
-    .replace(/[*:：:]/g, "")
-    .trim();
-}
+export { normalizeLabelText } from "@baa/schema";
 
 /**
  * Exact-ish match: field name equals label, or label is field + 必填星号等。
@@ -140,14 +134,135 @@ export async function resolveDomScope(
   return page.locator("body");
 }
 
+async function uniqueVisibleIn(
+  loc: Locator,
+): Promise<Locator | "miss" | "ambiguous"> {
+  const n = await loc.filter({ visible: true }).count();
+  if (n === 1) return loc.filter({ visible: true });
+  if (n > 1) return "ambiguous";
+  return "miss";
+}
+
+async function findFieldControl(
+  scope: Locator,
+  name: string,
+): Promise<Locator> {
+  const candidates = [
+    scope.getByLabel(name, { exact: true }),
+    scope.getByRole("combobox", { name, exact: true }),
+    scope.getByRole("textbox", { name, exact: true }),
+    scope
+      .locator(".ant-form-item")
+      .filter({ hasText: name })
+      .locator(".ant-select, .ant-input, input, textarea, [role='combobox']"),
+  ];
+  for (const loc of candidates) {
+    const hit = await uniqueVisibleIn(loc);
+    if (hit === "ambiguous") {
+      throw new Error(`assertDom 字段「${name}」匹配到多个控件，未猜测`);
+    }
+    if (hit !== "miss") return hit;
+  }
+  throw new Error(`assertDom 未找到字段「${name}」的控件`);
+}
+
+function normValue(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+async function readControlValue(control: Locator): Promise<string> {
+  const item = control.locator(".ant-select-selection-item");
+  if ((await item.count().catch(() => 0)) > 0) {
+    const t = await item.first().innerText().catch(() => "");
+    if (t.trim()) return normValue(t);
+  }
+  const handle = control;
+  const typed = await handle
+    .evaluate((el: { matches: (s: string) => boolean; querySelector: (s: string) => { value?: string } | null; textContent: string | null }) => {
+      const input = el.matches("input,textarea")
+        ? (el as { value?: string })
+        : el.querySelector("input,textarea");
+      if (input && input.value != null) return String(input.value);
+      return (el.textContent ?? "").trim();
+    })
+    .catch(() => "");
+  if (typed.trim()) return normValue(typed);
+  const asInput = await handle.inputValue().catch(() => "");
+  return normValue(asInput);
+}
+
+async function controlIsDisabled(control: Locator): Promise<boolean> {
+  if (await control.isDisabled().catch(() => false)) return true;
+  const aria = await control.getAttribute("aria-disabled").catch(() => null);
+  if (aria === "true") return true;
+  const disabled = await control.evaluate((el: { closest: (s: string) => unknown; matches: (s: string) => boolean; querySelector: (s: string) => { disabled?: boolean; readOnly?: boolean } | null }) => {
+    if (el.closest(".ant-select-disabled, .ant-input-disabled, .ant-picker-disabled")) {
+      return true;
+    }
+    const input = el.matches("input,textarea,select")
+      ? (el as { disabled?: boolean; readOnly?: boolean })
+      : el.querySelector("input,textarea,select");
+    return Boolean(input && (input.disabled || input.readOnly));
+  }).catch(() => false);
+  return disabled;
+}
+
+async function controlIsReadonly(control: Locator): Promise<boolean> {
+  if (await controlIsDisabled(control)) return true;
+  return control
+    .evaluate((el: { matches: (s: string) => boolean; querySelector: (s: string) => { readOnly?: boolean } | null }) => {
+      const input = el.matches("input,textarea")
+        ? (el as { readOnly?: boolean })
+        : el.querySelector("input,textarea");
+      return Boolean(input && input.readOnly);
+    })
+    .catch(() => false);
+}
+
+async function assertDomFields(
+  scope: Locator,
+  fields: AssertDomField[],
+): Promise<string[]> {
+  const errors: string[] = [];
+  for (const field of fields) {
+    const name = field.name.trim();
+    if (!name) continue;
+    try {
+      const control = await findFieldControl(scope, name);
+      if (field.value != null) {
+        const got = await readControlValue(control);
+        if (normValue(got) !== normValue(field.value)) {
+          errors.push(
+            `「${name}」取值应为「${field.value}」，实际为「${got || "(空)"}」`,
+          );
+        }
+      }
+      if (field.disabled) {
+        if (!(await controlIsDisabled(control))) {
+          errors.push(`「${name}」应为禁用/不可改，DOM 上仍可交互`);
+        }
+      }
+      if (field.readonly && !field.disabled) {
+        if (!(await controlIsReadonly(control))) {
+          errors.push(`「${name}」应为只读，DOM 上未标记 readonly/disabled`);
+        }
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  return errors;
+}
+
 export async function runAssertDom(
   page: Page,
   params: AssertDomParams,
 ): Promise<void> {
   const mustShow = (params.mustShow ?? []).map((s) => s.trim()).filter(Boolean);
   const mustHide = (params.mustHide ?? []).map((s) => s.trim()).filter(Boolean);
-  if (mustShow.length === 0 && mustHide.length === 0) {
-    throw new Error("assertDom 需要至少提供 mustShow 或 mustHide");
+  const fields = params.fields ?? [];
+  if (mustShow.length === 0 && mustHide.length === 0 && fields.length === 0) {
+    throw new Error("assertDom 需要至少提供 mustShow、mustHide 或 fields");
   }
 
   const scope = await resolveDomScope(page, params.scope);
@@ -157,20 +272,25 @@ export async function runAssertDom(
     );
   }
 
-  const labels = await collectVisibleFormLabels(scope);
   const missing: string[] = [];
   const unexpected: string[] = [];
+  let labels: string[] = [];
 
-  for (const field of mustShow) {
-    const ok = labels.some((l) => labelMatchesField(l, field));
-    if (!ok) missing.push(field);
-  }
-  for (const field of mustHide) {
-    const visible = labels.some((l) => labelMatchesField(l, field));
-    if (visible) unexpected.push(field);
+  if (mustShow.length || mustHide.length) {
+    labels = await collectVisibleFormLabels(scope);
+    for (const field of mustShow) {
+      const ok = labels.some((l) => labelMatchesField(l, field));
+      if (!ok) missing.push(field);
+    }
+    for (const field of mustHide) {
+      const visible = labels.some((l) => labelMatchesField(l, field));
+      if (visible) unexpected.push(field);
+    }
   }
 
-  if (missing.length === 0 && unexpected.length === 0) {
+  const fieldErrors = fields.length ? await assertDomFields(scope, fields) : [];
+
+  if (missing.length === 0 && unexpected.length === 0 && fieldErrors.length === 0) {
     return;
   }
 
@@ -182,6 +302,11 @@ export async function runAssertDom(
   if (unexpected.length) {
     parts.push(`不应显示但可见：${unexpected.join("、")}`);
   }
-  parts.push(`当前作用域内可见 label：${seen}`);
+  if (fieldErrors.length) {
+    parts.push(fieldErrors.join("；"));
+  }
+  if (mustShow.length || mustHide.length) {
+    parts.push(`当前作用域内可见 label：${seen}`);
+  }
   throw new Error(parts.join("。"));
 }

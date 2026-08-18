@@ -166,6 +166,15 @@ describe("routeAssert / routeWaitFor visibility and URL corpus", () => {
     expect(routeAssert("合同编号可见").tryDom).toBe(false);
     expect(routeAssert("出现成功提示").tryDom).toBe(false);
     expect(routeAssert("布局不错").tryDom).toBe(false);
+    expect(routeAssert("「生成任务类型」为「汇总分发」且不可改")).toEqual({
+      tryDom: true,
+      kind: "field-state",
+      field: {
+        name: "生成任务类型",
+        value: "汇总分发",
+        disabled: true,
+      },
+    });
   });
 
   it("URL sentences and bare paths are pw", () => {

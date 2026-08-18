@@ -1,4 +1,8 @@
 import type { Locator, Page } from "playwright-core";
+import {
+  parseFieldStateAssert,
+  type FieldStateAssert,
+} from "@baa/schema";
 import { normalizeLabelText } from "./dom-assert.js";
 
 /** Visibility / field suffixes stripped only by extractUntilRef — never by act quotes. */
@@ -37,6 +41,7 @@ export type ActRoute =
 export type AssertRoute =
   | { tryDom: true; kind: "visible" | "hidden"; ref: string }
   | { tryDom: true; kind: "url"; pattern: string }
+  | { tryDom: true; kind: "field-state"; field: FieldStateAssert }
   | { tryDom: false; reason: string };
 
 export type InputRoute =
@@ -110,6 +115,10 @@ export function routeAct(instruction: string): ActRoute {
 /** Quoted visibility / URL only. Unquoted 合同编号可见 is VL. */
 export function routeAssert(instruction: string): AssertRoute {
   const t = instruction.trim();
+  const field = parseFieldStateAssert(t);
+  if (field?.name) {
+    return { tryDom: true, kind: "field-state", field };
+  }
   const url = parseUrlSentence(t);
   if (url) return { tryDom: true, kind: "url", pattern: url.pattern };
   if (QUOTED_VISIBLE.test(t) || APPEAR_QUOTED.test(t)) {
@@ -125,9 +134,13 @@ export function routeAssert(instruction: string): AssertRoute {
   return { tryDom: false, reason: "not-visibility-or-url" };
 }
 
-/** wait.for uses the same visibility / URL whitelist as assert. */
+/** wait.for uses visibility / URL only — field-state is an assert, not a wait. */
 export function routeWaitFor(text: string): AssertRoute {
-  return routeAssert(text);
+  const routed = routeAssert(text);
+  if (routed.tryDom && routed.kind === "field-state") {
+    return { tryDom: false, reason: "field-state-not-wait" };
+  }
+  return routed;
 }
 
 export function routeInputTarget(target: string): InputRoute {

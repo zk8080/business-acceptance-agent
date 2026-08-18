@@ -12,7 +12,9 @@ import {
 } from "@baa/ports";
 import {
   ErrorCode,
+  caseYamlToYamlString,
   parseCaseYaml,
+  promoteCaseYamlSteps,
   type CaseFormModel,
   type CreateRun,
   type GenerateCaseRequest,
@@ -402,6 +404,8 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!parsed.ok) {
         throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed.error, 400);
       }
+      const promoted = promoteCaseYamlSteps(parsed.data);
+      const yamlBody = caseYamlToYamlString(promoted);
       const existing = await ctx.cases.getBySlug(parsed.data.id);
       if (existing) {
         throw new DomainError(
@@ -414,7 +418,7 @@ export function createAppServices(ctx: AppContext): AppServices {
         id: ulid(),
         slug: parsed.data.id,
         name: parsed.data.name,
-        yamlBody: input.yamlBody,
+        yamlBody,
         status: input.status ?? "active",
         sourceType: input.sourceType ?? "manual",
         sourceRef: input.sourceRef ?? parsed.data.source?.key ?? null,
@@ -424,7 +428,7 @@ export function createAppServices(ctx: AppContext): AppServices {
         groupKey: input.groupKey ?? null,
       });
       await ctx.cases.update(created.id, {
-        checksum: checksum(input.yamlBody),
+        checksum: checksum(yamlBody),
       });
       return toCaseDetail((await ctx.cases.get(created.id))!);
     },
@@ -438,6 +442,8 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!parsed.ok) {
         throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed.error, 400);
       }
+      const promoted = promoteCaseYamlSteps(parsed.data);
+      const yamlBody = caseYamlToYamlString(promoted);
       if (parsed.data.id !== current.slug) {
         const clash = await ctx.cases.getBySlug(parsed.data.id);
         if (clash && clash.id !== id) {
@@ -462,7 +468,7 @@ export function createAppServices(ctx: AppContext): AppServices {
 
       const updated = await ctx.cases.update(id, {
         name: parsed.data.name,
-        yamlBody: input.yamlBody,
+        yamlBody,
         status: input.status ?? current.status,
         sourceType: input.sourceType ?? current.sourceType,
         sourceRef:
@@ -473,7 +479,7 @@ export function createAppServices(ctx: AppContext): AppServices {
           input.sourceUrl !== undefined
             ? input.sourceUrl
             : (parsed.data.source?.url ?? current.sourceUrl),
-        checksum: checksum(input.yamlBody),
+        checksum: checksum(yamlBody),
         priority: input.priority ?? current.priority,
         summary:
           input.summary !== undefined ? input.summary : current.summary,

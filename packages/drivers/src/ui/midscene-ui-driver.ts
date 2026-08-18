@@ -15,6 +15,7 @@ import type {
 import { PlaywrightAgent } from "@midscene/web/playwright";
 import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
+import { parseFieldStateAssert } from "@baa/schema";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
 import {
@@ -141,6 +142,19 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAssert",
     };
     try {
+      const field = parseFieldStateAssert(params.instruction);
+      if (field?.name) {
+        await runAssertDom(this.requirePage(), {
+          mustShow: [field.name],
+          fields: [field],
+        });
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "field-state",
+        };
+        return;
+      }
       if (this.execPolicy !== "playwright_first") {
         exec = await this.assertMidsceneOnly(params, exec);
         return;
@@ -450,6 +464,17 @@ export class MidsceneUiDriver implements UiDriver {
     const routed = routeAssert(params.instruction);
     if (routed.tryDom) {
       try {
+        if (routed.kind === "field-state") {
+          await runAssertDom(this.requirePage(), {
+            mustShow: [routed.field.name],
+            fields: [routed.field],
+          });
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "field-state",
+          };
+        }
         if (routed.kind === "url") {
           await tryUrlWait(
             this.requirePage(),
@@ -473,7 +498,8 @@ export class MidsceneUiDriver implements UiDriver {
         }
         exec.fallbackReason =
           attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
-      } catch {
+      } catch (err) {
+        if (routed.kind === "field-state") throw err;
         exec.fallbackReason = "timeout";
       }
       exec.backend = "playwright_then_midscene";
@@ -508,6 +534,9 @@ export class MidsceneUiDriver implements UiDriver {
           await tryUrlWait(this.requirePage(), routed.pattern, timeout);
           return { backend: "playwright", modelCalls: 0, strategy: "waitForURL" };
         }
+        if (routed.kind !== "visible" && routed.kind !== "hidden") {
+          exec.fallbackReason = "not-wait";
+        } else {
         const attempt = await tryVisibilityWait(
           this.requirePage(),
           routed.ref,
@@ -523,6 +552,7 @@ export class MidsceneUiDriver implements UiDriver {
         }
         exec.fallbackReason =
           attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+        }
       } catch {
         exec.fallbackReason = "timeout";
       }

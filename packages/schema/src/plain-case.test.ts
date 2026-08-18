@@ -54,7 +54,7 @@ describe("formToCaseYaml", () => {
       ],
     });
     expect(yaml.steps).toEqual([
-      { act: "点击提交" },
+      { act: "点击「提交」" },
       { assert: "提示成功" },
     ]);
   });

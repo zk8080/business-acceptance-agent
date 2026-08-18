@@ -6,6 +6,7 @@ import {
   formToYamlString,
   importPlainTestCase,
   parseCaseYaml,
+  previewFormStep,
   suggestSlug,
   type CaseFormModel,
   type CaseFormStep,
@@ -115,6 +116,9 @@ export function AssetsPage() {
   const [summary, setSummary] = useState("");
   const [groupKey, setGroupKey] = useState("");
   const [showAdvancedMeta, setShowAdvancedMeta] = useState(false);
+  const [execPolicy, setExecPolicy] = useState<
+    "playwright_first" | "midscene_only"
+  >("midscene_only");
 
   const refresh = useCallback(async () => {
     const res = await api.listCases();
@@ -125,6 +129,18 @@ export function AssetsPage() {
     void refresh().catch((err) =>
       setError(err instanceof Error ? err.message : "加载失败"),
     );
+    void api
+      .getSettings()
+      .then((s) => {
+        if (s.ui_exec_policy === "playwright_first") {
+          setExecPolicy("playwright_first");
+        } else {
+          setExecPolicy("midscene_only");
+        }
+      })
+      .catch(() => {
+        /* preview falls back to midscene_only */
+      });
   }, [refresh]);
 
   useEffect(() => {
@@ -921,7 +937,7 @@ export function AssetsPage() {
                     <strong>步骤</strong>
                     <span className="muted">
                       {" "}
-                      做什么 / 应看到什么；弹窗长表单：写要看到的字段，不要写滚动距离
+                      做什么 / 应看到什么。绿标读页面，灰标看截图；只读/默认值写成「「字段」为「值」且不可改」
                     </span>
                   </div>
                   <div className="assets-step-ops">
@@ -945,6 +961,19 @@ export function AssetsPage() {
                         {s.kind === "scroll" ? (
                           <span className="assets-step-tag">滚动</span>
                         ) : null}
+                        {(() => {
+                          const preview = previewFormStep(s, {
+                            policy: execPolicy,
+                          });
+                          return (
+                            <span
+                              className={`assets-step-exec is-${preview.backend}`}
+                              title={preview.hint}
+                            >
+                              {preview.label}
+                            </span>
+                          );
+                        })()}
                         <div className="assets-step-ops">
                           <button
                             type="button"

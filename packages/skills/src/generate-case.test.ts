@@ -43,7 +43,7 @@ describe("generateCaseFromPlain", () => {
     expect(result.source).toBe("llm");
     expect(result.model).toBe("mock-model");
     expect(result.form.slug).toBe("llm-case");
-    expect(result.yamlBody).toContain("点击保存");
+    expect(result.yamlBody).toContain("点击「保存」");
   });
 
   it("maps llm kind=scroll and free-text scroll action", async () => {

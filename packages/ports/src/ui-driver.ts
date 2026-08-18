@@ -7,12 +7,20 @@ export interface AssertParams {
   instruction: string;
 }
 
-/** DOM form-label visibility (viewport-independent). */
+export interface AssertDomField {
+  name: string;
+  value?: string;
+  disabled?: boolean;
+  readonly?: boolean;
+}
+
+/** DOM form-label visibility and field state (viewport-independent). */
 export interface AssertDomParams {
   /** Scope hint: dialog title keywords, e.g. 生成任务 */
   scope?: string;
   mustShow?: string[];
   mustHide?: string[];
+  fields?: AssertDomField[];
 }
 
 export interface QueryParams {

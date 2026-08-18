@@ -4,6 +4,8 @@ import {
   isEmptyExpected,
   looksLikePrecondition,
   looksLikeScrollAction,
+  promoteFieldStateAsserts,
+  promoteQuotedClicks,
   promoteScrollSteps,
   type CaseFormModel,
   type CaseFormStep,
@@ -196,6 +198,8 @@ export function normalizedToForm(
     steps,
   };
   promoteScrollSteps(form, n.warnings);
+  promoteQuotedClicks(form, n.warnings);
+  promoteFieldStateAsserts(form, n.warnings);
   return form;
 }
 

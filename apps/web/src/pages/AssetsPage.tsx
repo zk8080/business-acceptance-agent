@@ -118,7 +118,7 @@ export function AssetsPage() {
   const [showAdvancedMeta, setShowAdvancedMeta] = useState(false);
   const [execPolicy, setExecPolicy] = useState<
     "playwright_first" | "midscene_only"
-  >("midscene_only");
+  >("playwright_first");
   const [selectedStepKey, setSelectedStepKey] = useState<string | null>(null);
   const [insertMenuFor, setInsertMenuFor] = useState<string | null>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
@@ -135,14 +135,14 @@ export function AssetsPage() {
     void api
       .getSettings()
       .then((s) => {
-        if (s.ui_exec_policy === "playwright_first") {
-          setExecPolicy("playwright_first");
-        } else {
+        if (s.ui_exec_policy === "midscene_only") {
           setExecPolicy("midscene_only");
+        } else {
+          setExecPolicy("playwright_first");
         }
       })
       .catch(() => {
-        /* preview falls back to midscene_only */
+        /* preview falls back to STAGE_DEFAULT = playwright_first */
       });
   }, [refresh]);
 

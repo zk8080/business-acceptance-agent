@@ -4,16 +4,16 @@
 |----|------|
 | **文档** | Playwright-first inside MidsceneUiDriver |
 | **作者** | BAA / Grok |
-| **日期** | 2026-08-18 |
-| **状态** | PR1–PR5 已落地；后续补丁在 `feat/authoring-compile-preview`。默认仍 `midscene_only` |
+| **日期** | 2026-08-19 |
+| **状态** | PR1–PR5 + PR2.1 已落地；后续补丁在 `feat/authoring-compile-preview`。默认 `playwright_first` |
 | **关联** | `docs/SPEC.md` · `docs/DATA.md` · `docs/LAYOUT.md` · `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md` |
 | **仓** | `Documents/learn/business-acceptance-agent` |
 
 ---
 
-## 落地状态与下一轮交接（2026-08-18）
+## 落地状态与下一轮交接（2026-08-19）
 
-新开会话请先读本节，再按需翻后面的原文契约。
+新开会话请先读仓库根目录 `AGENTS.md`（常驻红线），再读本节（分支 / 待办 / 本机用例），然后按需翻后面的原文契约。
 
 ### 代码在哪
 
@@ -24,7 +24,7 @@
 | `origin/main` | 仍是改造前（`d2777ea`） |
 | 用例正文 | 在本机 **`data/baa.sqlite`**，**不在 git** |
 
-本地跑：`pnpm build && pnpm dev`。设置 → 会话与执行 → **滚动步骤优先 Playwright（实验）**。未开则滚动/下拉/短点击仍走 Midscene。业务 UI 的 Ant 前缀是 **`susar-`**（`.susar-input` / `.susar-select` / `.susar-modal`），不是默认 `ant-`。
+本地跑：`pnpm build && pnpm dev`。`STAGE_DEFAULT=playwright_first`（PR2.1，**不 seed**）。要锁回旧路径：设置 → 会话与执行 → **全部走 Midscene**。业务 UI 的 Ant 前缀是 **`susar-`**（`.susar-input` / `.susar-select` / `.susar-modal`），不是默认 `ant-`。
 
 ### 文档 PR 计划对照
 
@@ -35,7 +35,7 @@
 | PR3 Assets/import/generate 偏向 until | **已做** |
 | PR4 引号 click / 可见消失 / 短 input / URL wait | **已做** |
 | PR5 工作台/Runs backend 与 VL 计数 | **已做** |
-| **PR2.1** 翻 `STAGE_DEFAULT=playwright_first` | **未做**（要真实弹窗 until 步 `modelCalls=0`） |
+| **PR2.1** 翻 `STAGE_DEFAULT=playwright_first` | **已做**（门禁 run `01M0BZFB0WABFXC4YWRFNE3DWE`：until / 精确下拉含化合物多选 / 勾选 `modelCalls=0`） |
 | 文档「刻意不做」：Alt D until 循环、iframe/shadow、CI daemon | **仍不做** |
 
 ### 文档之后补上的能力（原文 v1 未写或写了「下拉必 VL」）
@@ -47,16 +47,19 @@
 | Assets 选中步骤卡片后在下方插入 | `AssetsPage`「在下方新增」菜单；顶栏 +步骤/+滚动插到选中卡后 |
 | 运行中暂停/继续 | `run-control.ts`；步骤之间停车，不改 job 状态；工作台暂停/继续 |
 | `assertDom.fields`：`name` / `value` / `disabled` / `readonly`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**（class token 以 `-form-item` 结尾）。**不要**用 `[class*='form-item']`：会把 `*-form-item-row` / `-label` / `-control` / `-control-input` 当成多个字段（步骤 23「生成任务类型」匹配到多个控件）。Select 读 `*-select-selection-item`（或 title），不要读内部空 search input |
-| 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。开一次、先点唯一项；**点不到再往 search 填选项名**（虚拟列表，避免非筛选 Select 被隐藏 search 搅乱）。已选跳过；点完若下拉还开着则再点选择器收起，**不用 Esc**（会关掉 susar/antd 弹窗）。找不到/重名抛错，不回退 `aiAct`。选项文案可以是 `219606 项目A`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
+| 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。先把已开着的 `*-select-dropdown` 设 `pointer-events:none`，再 Playwright `click({ force: true })` 目标 `*-select-selector`（antd 认 mousedown）。不要 `HTMLElement.click()`；不要**不静音**就坐标 click（会点穿仍开着的「类型」列表）。开一次、先点唯一项；**点不到且面板已开** 再往 search `fill`。已选跳过（「219606」=「219606 项目A」）；点完若下拉还开着则再点选择器收起，**不用 Esc**。找不到/重名抛错，不回退 `aiAct`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
 | Checkbox 组：`勾选「邮件」` / `在「汇总文件要求」中勾选「邮件」和「递交信」` | `parseCheckboxAct` + `tryCheckboxCheck`。先找 **`label.susar-checkbox-wrapper`**（其次 `ant-` / `label[class$=-checkbox-wrapper]`），不要用宽泛的 `[class*='-checkbox-wrapper']`。多项必须写出每个选项名 |
+| 日期：单日 `将「报告日期」填 2026-07-01`（也认 `填写` / `选择` / `改为`）；区间 `将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10` | `parseDateAct` + `tryDateFill` / `tryDateRangeFill`。**readonly** `susar-picker`（1 个 input）或 `susar-picker-range`（开始/结束 2 个）。点日历 **`*-picker-cell-in-view[title=YYYY-MM-DD]`**，按面板内可见格子翻月/年。单日句遇到 Range（2 input）当 miss，不猜开始。`选择为` 仍是下拉。找不到或重名抛错，不回退 `aiAct`。不用 Esc/Enter。**未做：** TimePicker / 日期时间 / 周月选择器 |
 
 ### 本机两条用例（SQLite）
 
 - `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang`：**两条保存主路径**（按项目 / 按化合物 → 差异字段 → 保存，`「保存」消失`）。导出副本 `data/cases/sheng-cheng-ren-wu-ru-kou-yu-dan-kuang.yaml`。
 - 已删：空保存「全部必填变红」、日期先后/去空格、反复切类型、改选项目。原因：弹窗有滚动条，**一张视觉截图看不到折行外的红框和「必填」**（步骤 26 假失败）。这类校验以后若要补，用 `assertDom` 认 `form-item-explain` / 错误 class，不要 `aiAssert` 整页。
 - `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` 短滚动门禁。
-- 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`。
-- **仍 VL：** `将「个例任务分发时间」开始填 …结束填 …`（日期控件未做）。`act: DOM断言 scope=…` 这类残留 act 也会走 VL（应用 `assertDom` 步）。
+- 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`；区间日期 `2026-07-01`～`2026-07-10`。
+- **RangePicker 本机已跑通**（`个例任务分发时间`，run `01M0C0CW9NKP46BHHQ98KWCXEY`，`date-range` `modelCalls=0`）。
+- **单日 DatePicker：不要往本用例加。** 生成任务弹窗没有单日字段；硬写 `将「报告日期」填 …` 会找不到并抛错。代码 + fixture 已覆盖（`tryDateFill`、miss 不回退 VL）。本机验收单日要另开**短用例**，且必须点到业务里真的是一个 `susar-picker` 的表单项（列表上的「首次报告日期 / Day0 / 研究者获知日期」多半是列，不是可填控件）。还不知道字段就先别开。
+- 残留 `act: DOM断言` 已收成大白话并 promote 为 `assertDom`。编写页从 YAML 还原时用 `formatAssertDomPlain`，卡片「期望」显示 `「生成任务的中心名称」不可改` / `「生成任务类型」为「汇总分发」且不可改`，**不再**显示 `DOM断言 scope=`。`act()` 仍兼容旧编码。导出 YAML 落后于 SQLite（先不管）。
 
 ### 本机验证里踩过的坑
 
@@ -68,6 +71,11 @@
 - 类型下拉打开后一律往隐藏 `input[type=search]` 填选项名：非筛选 Select 列表被搅空。已改成**先点唯一项，点不到再筛选**。
 - 选完下拉按 Esc 收起：单选列表已关，Esc 落到 susar/antd Modal，整窗关掉。已改成**不用 Esc**，还开着就再点选择器。Enter 也不用（会确认高亮或触发表单保存）。
 - 「生成任务的项目」选 212358 卡约 5 分钟：`findFieldControl` 对每个 form-item `innerText()` 等稳定（默认 30s），化合物多选后布局还在动。已改成 `evaluate` 读文本。
+- 「生成任务的项目」选 `212358` 报假重名：截图里列表只有一项，但 `SELECT_DROPDOWN_OPEN_SEL` 把 **dropdown 面板 + 内层 `role=listbox`** 合成 2 个 root，`getByRole('option')` / `[class*='-select-item']` 把同一行（option + `*-select-item-option-content`）数成两个。已改：只认 dropdown **面板**、option **行**；按面板分别找；嵌套节点去重。真·两个兄弟选项同名仍抛，不 `.first()`。
+- 日期 input 是 **readonly**，不能 `fill`；点日历格。区间是 `susar-picker-range` 两个 input；单日是 `susar-picker` 一个 input。日历关窗不用 Esc（会关 Modal）。
+- 「生成任务的项目」选 `212358` 卡几分钟、项就在第一页（本机复现：form-item `label.evaluate({timeout:800})` 仍等了 **30000ms**）。两层原因：① `locator.evaluate(fn, { timeout: 800 })` 的第二参是 **arg 不是 options**，超时没生效，默认仍 30s；② `getByLabel` 命中 Select 内部空的 `type=search`，`click`/`evaluateHandle` 要等布局稳定，化合物多选后表单还在动。已改：按 label 标 `*-select-selector`；`evaluate(fn, arg, { timeout })` 必须第三参才是超时。选项用 `evaluate` 对**行** dispatch 鼠标事件（`title`/文案，无 `role=option` 也能点）。找不到且面板已开再往该字段的 search `fill({ force: true })`。
+- 步骤 5 选「项目」`219606` 报 miss，截图里框里却有 `219606`：`HTMLElement.click()` 只派发 `click`，**不派发 mousedown**。rc-select / antd 在 **mousedown** 打开下拉。列表没开，随后把 search `input.value` 设成 `219606`（看起来像选中）。已改：静音已开下拉后 Playwright `click({ force: true })`（可信 mousedown）；**面板没开不要往 search 填**；筛选用 `fill`，不要裸赋值。
+- 选「按项目生成中心任务」后页面变成「按化合物」（run `01M0CG8ZAFH623F9Y5H96K1EEA`）：步骤 4 `assertDom` 仍是按项目，步骤 5 坐标点「项目」时类型列表还开着、盖在项目选择器上，mouseup 点到「按化合物」。已改：打开前把已有 `*-select-dropdown` 设 `pointer-events:none`，再点目标选择器；点选项从最新面板开始、对行节点 dispatch。单测锁：类型选项盖住项目选择器时不得改类型。
 
 ### 本轮已做：下拉多选走 Playwright（精确名）；没有做「第一个可见」（2026-08-18）
 
@@ -82,10 +90,10 @@
 **落地对照：**
 
 1. `packages/schema/src/dropdown-act.ts`：解析 `将「化合物」选择为「甲」和「乙」` / `在弹窗中操作「化合物」选择框：选择「甲」、「乙」`。**继续 veto**：`第一个可见` `至少两` `任意一个` `筛选后选择`（无精确名）。
-2. `tryDropdownSelect(page, field, options: string[])`：开一次下拉，先点唯一 option；点不到再往 search 填名（虚拟列表）；已选则跳过；还开着再点选择器收起，**不用 Esc/Enter**。选择器：`role=option` / `*-select-item`，前缀 **`susar-`**。`hasText` 用整段正则，避免 `A1` 命中 `A10`。文案可以是 `219606 项目A`。
+2. `tryDropdownSelect(page, field, options: string[])`：静音已开下拉 → Playwright `click({ force: true })` 打开（antd 认 mousedown）；先点唯一 option（最新面板优先）；点不到且面板已开再 `fill` search（虚拟列表）；已选则跳过；还开着再点选择器收起，**不用 Esc/Enter**。不要 `HTMLElement.click()`，不要不静音就坐标 click。选择器：`role=option` / `*-select-item`，前缀 **`susar-`**。`hasText` 用整段正则，避免 `A1` 命中 `A10`。文案可以是 `219606 项目A`。
 3. `previewFormStep`：精确多选 = 将走 Playwright；「第一个可见」仍灰。
 4. 用例：化合物 `A1`/`A10`，项目/中心/角色已写精确名（SQLite；导出 YAML 可能落后）。
-5. 单测：两个 option 都点上、`modelCalls=0`；miss 不回退 `aiAct`；「第一个可见」`parseDropdownAct === null`；选完弹窗还在。
+5. 单测：两个 option 都点上、`modelCalls=0`；miss 不回退 `aiAct`；「第一个可见」`parseDropdownAct === null`；选完弹窗还在；mousedown 才打开 + 虚拟列表筛选；面板没开不往 search 填；类型选项盖住项目选择器时不得改类型。日期：Range / 单日点格 `modelCalls=0`，miss 不回退 VL。
 6. 精确下拉失败不回退 `aiAct`（与勾选/精确点击相同）。**单选精确选项同样不再回退。**
 
 **不要做（仍有效）：** `.first()`、换 Playwright Test runner、seed `ui_exec_policy`、执行期用 AI 判 PW/VL。
@@ -94,9 +102,9 @@
 
 | # | 项 | 状态 |
 |---|----|------|
-| 1 | 开实验开关跑通两条生成任务主路径；until / 精确下拉（含化合物多选）/ 勾选绿步 `modelCalls=0` | **进行中**（本机已能跑；日期步仍 VL） |
-| 2 | **PR2.1** 翻 `STAGE_DEFAULT=playwright_first`（门禁：上一条绿步 0 VL） | **未做** |
-| 3 | 日期控件 Playwright（`个例任务分发时间` 开始/结束） | **未做** |
+| 1 | 开实验开关跑通两条生成任务主路径；until / 精确下拉（含化合物多选）/ 勾选绿步 `modelCalls=0` | **已做**。残留 `act: DOM断言` 已改走 `assertDom`（预览/记录应一致，不再 VL） |
+| 2 | **PR2.1** 翻 `STAGE_DEFAULT=playwright_first`（门禁：上一条绿步 0 VL） | **已做** |
+| 3 | 日期控件 Playwright | **已做** RangePicker 本机跑通；单日 DatePicker 代码+fixture 已补。**不新开生成任务用例**；单日本机验收等有真实单日字段再写短用例 |
 | 4 | 编写期把口语收成规范句（保存时 `选择中心编号271183` → `选择为「271183」`） | **未做** |
 | 5 | 必填红框用 `assertDom` 认 `form-item-explain`（若要加回空保存用例） | **未做** |
 | 6 | `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库 | **未做** |
@@ -106,12 +114,13 @@
 ```
 仓：/Users/zhangkang/Documents/learn/business-acceptance-agent
 分支：feat/authoring-compile-preview
+红线：AGENTS.md（常驻）
 文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
 前缀：susar- 不是 ant-
-开关：ui_exec_policy=playwright_first（未翻 STAGE_DEFAULT）
-已做：精确单选/多选 PW；点不到再筛选；不 Esc；勾选；选中卡下方插步；运行暂停
-待做：两条主路径绿步 0 VL 后 PR2.1；日期仍 VL
-入口：dropdown-act.ts + tryDropdownSelect(options[])
+开关：STAGE_DEFAULT=playwright_first（不 seed；锁回旧路径选 midscene_only）
+已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停；PR2.1 默认；AGENTS.md 入库
+待做：编写期收口语句；YAML 导出 / 开 PR。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务
+入口：dropdown-act.ts + date-act.ts + tryDropdownSelect（静音残留下拉 + force click）/ tryDateFill / tryDateRangeFill
 ```
 
 ---
@@ -1233,7 +1242,7 @@ P0 不做 pager。实现后用一次真实弹窗 case 手工对照：until 步 `
 - **测例：** until 已在容器视口 → `_exec.strategy === "already-visible"` 且 `modelCalls === 0`（不是 `aiScroll`）；需容器内 `scrollTop`；rAF 后虚拟行挂载；dialog 不滚 page；wrap 为 scroller；drawer 壳；`midscene_only` **零** `incrementScroll`；无 until 的 singleAction **不**先增量。`runScrollUntil` / `scrollPlaywrightFirst` **return** meta，无 `setExec` / 无写 `lastExec`。
 - **说明：** **不**改 `stageDefault`。Settings 文案限「滚动步骤」。≥50% VL 不是退出标准。Alternative D 的 midscene until 循环 **不做**（P1 另开）。
 
-### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4） — **未做**（门禁：真实弹窗 until/精确下拉/勾选 `modelCalls=0`）
+### PR2.1 — 翻 stageDefault（门禁后，可并进 PR4） — **已做**（2026-08-19；门禁 run `01M0BZFB0WABFXC4YWRFNE3DWE`）
 
 - **标题：** `chore(exec): default ui_exec_policy to playwright_first after dialog gate`
 - **依赖：** PR2 + 手工/录制「antd 弹窗 until `modelCalls=0`」

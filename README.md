@@ -4,6 +4,7 @@ Local-first **业务验收 Agent** monorepo：人登录 + CDP 附着 + Midscene 
 
 ## 文档
 
+- [AGENTS.md](./AGENTS.md) — 编码 Agent 常驻红线（身份、policy、Playwright 路径）
 - [docs/SPEC.md](./docs/SPEC.md) — 产品与架构基线（已落地）  
 - [docs/DATA.md](./docs/DATA.md) — SQLite 与数据模型  
 - [docs/LAYOUT.md](./docs/LAYOUT.md) — Monorepo 与模块边界  
@@ -108,7 +109,8 @@ curl -s -X POST http://127.0.0.1:7777/api/cases/generate \
 
 ### Midscene 真执行（默认路径）
 
-默认 `ui_driver_mode=midscene`。未配置模型时**不会**默默 noop 通过，执行会失败并提示配置。
+默认 `ui_driver_mode=midscene`。未配置模型时**不会**默默 noop 通过，执行会失败并提示配置。  
+`ui_exec_policy` 未写入时默认 **Playwright-first**（设置里可锁回全部 Midscene）。**不 seed** 该 key。
 
 **推荐：设置 → Midscene** 填写 Base URL / Model / Family / API Key。
 

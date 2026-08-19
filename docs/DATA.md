@@ -101,7 +101,7 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | `business_page` | `{"urlIncludes":["..."],"titleIncludes":[]}` | 选 tab / ready |
 | `on_case_fail_default` | `continue` \| `stop` | suite 未写时的默认 |
 | `ui_driver_mode` | `midscene` \| `noop` \| `stub` | 默认 midscene；noop 仅调试 |
-| `ui_exec_policy` | `playwright_first` \| `midscene_only` \| `""` | 未写入时跟随阶段默认（当前 `midscene_only`）；**不 seed**；与 `ui_driver_mode` 正交 |
+| `ui_exec_policy` | `playwright_first` \| `midscene_only` \| `""` | 未写入时跟随阶段默认（当前 `playwright_first`）；**不 seed**；与 `ui_driver_mode` 正交 |
 | `app_display_name` | `业务验收` | 工作台顶栏 |
 | `smoke_suite_id` | suite ULID | 工作台「跑冒烟集」 |
 | `full_suite_id` | suite ULID | 工作台「跑全量」 |

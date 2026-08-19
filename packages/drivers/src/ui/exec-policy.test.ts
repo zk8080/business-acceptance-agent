@@ -32,8 +32,9 @@ describe("parseUiExecPolicy", () => {
   });
 
   it("empty stored and empty env uses stageDefault", () => {
+    expect(STAGE_DEFAULT).toBe("playwright_first");
     expect(parseUiExecPolicy("", {})).toBe(STAGE_DEFAULT);
-    expect(parseUiExecPolicy(undefined, {})).toBe("midscene_only");
+    expect(parseUiExecPolicy(undefined, {})).toBe("playwright_first");
   });
 
   it("whitespace stored is treated as empty", () => {

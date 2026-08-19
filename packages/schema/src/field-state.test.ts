@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatAssertDomPlain,
   inferFieldNameFromContext,
+  parseDomAssertAct,
   parseFieldStateAssert,
   previewFormStep,
   promoteCaseYamlSteps,
   promoteFieldStateAsserts,
   promoteQuotedClicks,
 } from "./field-state.js";
-import { emptyCaseForm, formToCaseYaml } from "./plain-case.js";
+import { caseYamlToForm, emptyCaseForm, formToCaseYaml } from "./plain-case.js";
 
 describe("parseFieldStateAssert", () => {
   it("parses quoted field + value + locked", () => {
@@ -39,6 +41,49 @@ describe("parseFieldStateAssert", () => {
         "生成任务的中心字段已有选中值；「生成任务的中心名称」有自动带出的名称且只读",
       ),
     ).toBeNull();
+  });
+});
+
+describe("formatAssertDomPlain", () => {
+  it("renders locked name as 大白话", () => {
+    expect(
+      formatAssertDomPlain({
+        mustShow: ["生成任务的中心名称"],
+        fields: [{ name: "生成任务的中心名称", disabled: true }],
+      }),
+    ).toEqual({
+      action: "",
+      expected: "「生成任务的中心名称」不可改",
+    });
+  });
+
+  it("renders value + locked as 大白话", () => {
+    expect(
+      formatAssertDomPlain({
+        mustShow: ["生成任务类型"],
+        fields: [
+          { name: "生成任务类型", value: "汇总分发", disabled: true },
+        ],
+      }),
+    ).toEqual({
+      action: "",
+      expected: "「生成任务类型」为「汇总分发」且不可改",
+    });
+  });
+});
+
+describe("parseDomAssertAct", () => {
+  it("parses leftover act DOM断言 field=", () => {
+    expect(
+      parseDomAssertAct("DOM断言 scope=生成任务 field=生成任务的中心名称"),
+    ).toEqual({
+      scope: "生成任务",
+      fields: [{ name: "生成任务的中心名称" }],
+    });
+  });
+
+  it("returns null for ordinary act", () => {
+    expect(parseDomAssertAct("点击「保存」")).toBeNull();
   });
 });
 
@@ -140,6 +185,48 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     });
   });
 
+  it("caseYamlToForm shows 大白话 not DOM断言 scope=", () => {
+    const form = caseYamlToForm({
+      id: "t",
+      name: "t",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          assertDom: {
+            mustShow: ["生成任务的中心名称"],
+            fields: [{ name: "生成任务的中心名称", disabled: true }],
+          },
+        },
+      ],
+    });
+    expect(form.steps[0]?.action).toBe("");
+    expect(form.steps[0]?.expected).toBe("「生成任务的中心名称」不可改");
+    expect(form.steps[0]?.expected).not.toMatch(/DOM断言|scope=/);
+  });
+
+  it("form save compiles leftover act DOM断言 field-only into assertDom", () => {
+    const yaml = formToCaseYaml(
+      emptyCaseForm({
+        name: "t",
+        slug: "t-dom-act",
+        steps: [
+          {
+            key: "a",
+            kind: "step",
+            action: "DOM断言 scope=生成任务 field=生成任务的中心名称",
+            expected: "",
+          },
+        ],
+      }),
+    );
+    expect(yaml.steps[0]).toMatchObject({
+      assertDom: {
+        scope: "生成任务",
+        fields: [{ name: "生成任务的中心名称" }],
+      },
+    });
+  });
+
   it("form save compiles 只读 expected", () => {
     const yaml = formToCaseYaml(
       emptyCaseForm({
@@ -199,6 +286,48 @@ describe("previewFormStep", () => {
     );
     expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
       "playwright",
+    );
+  });
+
+  it("marks leftover act DOM断言 as PW", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "DOM断言 scope=生成任务 field=生成任务类型",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+  });
+
+  it("marks date range fill as PW when policy is on", () => {
+    const step = {
+      key: "s",
+      kind: "step" as const,
+      action:
+        "将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10（开始早于结束）",
+      expected: "",
+    };
+    expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
+      "playwright",
+    );
+    expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
+      "midscene",
+    );
+  });
+
+  it("marks single DatePicker fill as PW when policy is on", () => {
+    const step = {
+      key: "s",
+      kind: "step" as const,
+      action: "将「报告日期」填 2026-07-01",
+      expected: "",
+    };
+    expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
+      "playwright",
+    );
+    expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
+      "midscene",
     );
   });
 

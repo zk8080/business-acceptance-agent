@@ -17,6 +17,8 @@ import type { MidsceneConfig } from "./midscene-config.js";
 import { midsceneModelConfigBag } from "./midscene-config.js";
 import {
   parseCheckboxAct,
+  parseDateAct,
+  parseDomAssertAct,
   parseDropdownAct,
   parseFieldStateAssert,
 } from "@baa/schema";
@@ -31,6 +33,8 @@ import {
   routeWaitFor,
   tryFillTarget,
   tryDropdownSelect,
+  tryDateFill,
+  tryDateRangeFill,
   tryCheckboxCheck,
   tryQuotedClick,
   tryUrlWait,
@@ -117,6 +121,18 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAct",
     };
     try {
+      const encoded = parseDomAssertAct(instruction);
+      if (encoded) {
+        exec = { backend: "playwright", modelCalls: 0, strategy: "assertDom" };
+        const params = {
+          ...(encoded.scope ? { scope: encoded.scope } : {}),
+          ...(encoded.fields && encoded.fields.length > 0
+            ? { fields: encoded.fields }
+            : {}),
+        };
+        await runAssertDom(this.requirePage(), params);
+        return;
+      }
       if (this.execPolicy !== "playwright_first") {
         exec = await this.actMidsceneOnly(instruction, exec);
         return;
@@ -464,6 +480,48 @@ export class MidsceneUiDriver implements UiDriver {
           : `未找到勾选项「${failed}」`;
       throw new Error(
         `${why}。多个选项写成「勾选「邮件」和「递交信」」或拆成多步；不要写「至少两个」。`,
+      );
+    }
+
+    const dates = parseDateAct(instruction);
+    if (dates) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      const strategy = dates.kind === "range" ? "date-range" : "date-picker";
+      const names =
+        dates.kind === "range"
+          ? `${dates.start} / ${dates.end}`
+          : dates.date;
+      try {
+        attempt =
+          dates.kind === "range"
+            ? await tryDateRangeFill(
+                this.requirePage(),
+                dates.field,
+                dates.start,
+                dates.end,
+              )
+            : await tryDateFill(this.requirePage(), dates.field, dates.date);
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy,
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = strategy;
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      const why =
+        attempt === "ambiguous"
+          ? `匹配到多个日期格（${names}），未猜测`
+          : `未找到日期字段「${dates.field}」或日历格 ${names}`;
+      throw new Error(
+        `${why}。单日写成「将「报告日期」填 2026-07-01」，区间写成「将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10」；找不到或重名不会回退视觉模型。`,
       );
     }
 

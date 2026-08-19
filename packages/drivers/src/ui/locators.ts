@@ -7,7 +7,6 @@ import {
   findFieldControl,
   labelMatchesField,
   normalizeLabelText,
-  readControlValue,
 } from "./dom-assert.js";
 
 /** Visibility / field suffixes stripped only by extractUntilRef — never by act quotes. */
@@ -504,93 +503,32 @@ export async function tryFillTarget(
 
 const DROPDOWN_OPEN_MS = 3_000;
 
-async function clickSelectTrigger(control: Locator): Promise<void> {
-  type ClickNode = {
-    classList: Iterable<string>;
-    parentElement: ClickNode | null;
-    querySelector: (s: string) => ClickNode | null;
-  };
-  const handle = await control.evaluateHandle((el: ClickNode) => {
-    const isSelectRoot = (node: ClickNode): boolean => {
-      for (const c of node.classList) {
-        if (/(^|-)select$/.test(c)) return true;
-      }
-      return false;
-    };
-    let root: ClickNode | null = el;
-    while (root && !isSelectRoot(root)) {
-      root = root.parentElement;
-    }
-    if (!root) return el;
-    return root.querySelector("[class*='-select-selector']") ?? root;
-  });
-  try {
-    const node = handle.asElement();
-    if (node) {
-      await node.click({ timeout: 5_000 });
-      return;
-    }
-  } finally {
-    await handle.dispose().catch(() => undefined);
-  }
-  await control.click({ timeout: 5_000 });
-}
+/**
+ * Visible antd/susar dropdown *panel*. Do not union `[role=listbox]`:
+ * the panel already wraps a listbox, and a 2-match parent makes
+ * `getByRole('option')` count the same row twice (「212358」假重名).
+ */
+const SELECT_DROPDOWN_PANEL_SEL =
+  "[class*='-select-dropdown']:not([class*='hidden'])";
 
-const SELECT_DROPDOWN_OPEN_SEL =
-  "[class*='-select-dropdown']:not([class*='hidden']), [role='listbox']";
+/**
+ * Option *row* only. `[class*='-select-item']` also hits
+ * `*-select-item-option-content` (and group/empty), so one visible
+ * option becomes two hits.
+ */
+const SELECT_OPTION_SEL = [
+  "[role='option']",
+  "[class$='-select-item']",
+  "[class*='-select-item ']",
+  "[class$='-select-item-option']",
+  "[class*='-select-item-option ']",
+].join(", ");
 
 function normSelectValue(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-async function selectedSelectValues(control: Locator): Promise<string[]> {
-  const shown = await readControlValue(control);
-  if (!shown) return [];
-  return shown
-    .split("、")
-    .map((part) => normSelectValue(part))
-    .filter(Boolean);
-}
-
-function isAlreadySelected(selected: string[], option: string): boolean {
-  const want = normSelectValue(option);
-  return selected.some((value) => value === want);
-}
-
-async function visibleSelectDropdownCount(page: Page): Promise<number> {
-  return page
-    .locator(SELECT_DROPDOWN_OPEN_SEL)
-    .filter({ visible: true })
-    .count()
-    .catch(() => 0);
-}
-
-async function collapseSelectDropdown(
-  page: Page,
-  control: Locator,
-): Promise<void> {
-  // Never Escape: antd/susar Modal also handles Esc. After a single-select
-  // pick the list is already closing; Esc then dismisses the whole dialog.
-  const open = page
-    .locator(SELECT_DROPDOWN_OPEN_SEL)
-    .filter({ visible: true });
-  await open
-    .first()
-    .waitFor({ state: "hidden", timeout: 400 })
-    .catch(() => undefined);
-  if ((await visibleSelectDropdownCount(page)) === 0) return;
-  await clickSelectTrigger(control).catch(() => undefined);
-}
-
-const SELECT_SEARCH_SEL = [
-  "input.susar-select-selection-search-input",
-  "input.ant-select-selection-search-input",
-  "input[class*='select-selection-search-input']",
-  "input[type='search']",
-].join(", ");
-
-const EMPTY_OPTION = /^(请选择|暂无数据|无数据|没有匹配|无匹配项)?$/;
-
+/** Option row / already-selected tag: 「219606」 matches 「219606 项目A」, not 「2196060」. */
 function optionTextMatches(text: string, option: string): boolean {
   const t = normSelectValue(text);
   const o = normSelectValue(option);
@@ -600,66 +538,20 @@ function optionTextMatches(text: string, option: string): boolean {
   return t.split(/[\s\-_|/,，、]+/).includes(o);
 }
 
-async function uniqueOrSingle(loc: Locator): Promise<Locator | null> {
-  const vis = await uniqueVisible(loc);
-  if (vis !== "miss" && vis !== "ambiguous") return vis;
-  if ((await loc.count().catch(() => 0)) === 1) return loc;
-  return null;
+function isAlreadySelected(selected: string[], option: string): boolean {
+  return selected.some((value) => optionTextMatches(value, option));
 }
 
-async function findSelectSearchInput(
-  page: Page,
-  control: Locator,
-): Promise<Locator | null> {
-  const self = await control
-    .evaluate((el: { matches?: (s: string) => boolean }) =>
-      Boolean(el.matches?.("input")),
-    )
-    .catch(() => false);
-  if (self) return control;
-
-  const inControl = await uniqueOrSingle(control.locator(SELECT_SEARCH_SEL));
-  if (inControl) return inControl;
-
-  const dd = page.locator(SELECT_DROPDOWN_OPEN_SEL).filter({ visible: true });
-  return uniqueOrSingle(
-    dd.locator(`${SELECT_SEARCH_SEL}, input:not([type='hidden'])`),
-  );
-}
-
-async function typeSelectFilter(
-  page: Page,
-  control: Locator,
-  option: string,
-): Promise<boolean> {
-  const input = await findSelectSearchInput(page, control);
-  if (!input) return false;
-  await input.click({ timeout: 1_000 }).catch(() => undefined);
-  try {
-    await input.fill(option, { timeout: 2_000 });
-  } catch {
-    try {
-      await input.fill(option, { force: true, timeout: 1_000 });
-    } catch {
-      await input
-        .evaluate((el: { value: string; dispatchEvent: (e: Event) => void }, val: string) => {
-          el.value = val;
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-        }, option)
-        .catch(() => undefined);
-    }
-  }
-  return true;
-}
+const BAA_OPEN_ATTR = "data-baa-select-open";
+const BAA_SEARCH_ATTR = "data-baa-select-search";
 
 async function waitFilteredOption(page: Page, option: string): Promise<void> {
-  const root = page.locator(SELECT_DROPDOWN_OPEN_SEL).filter({ visible: true });
+  const root = visibleDropdownPanels(page);
   const loose = looseNameRe(option);
   const locs = [
     root.getByRole("option", { name: loose }),
-    root.getByRole("option", { name: option }),
-    root.locator("[class*='-select-item']").filter({ hasText: option }),
+    root.getByRole("option", { name: option, exact: true }),
+    root.locator(SELECT_OPTION_SEL).filter({ hasText: loose }),
   ];
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline) {
@@ -672,69 +564,499 @@ async function waitFilteredOption(page: Page, option: string): Promise<void> {
   }
 }
 
-async function clickOption(hit: Locator): Promise<void> {
-  try {
-    await hit.click({ timeout: 3_000 });
-  } catch {
-    await hit.click({ timeout: 2_000, force: true });
-  }
+type OptionPickResult = "ok" | "miss" | "ambiguous";
+
+/** Click the one visible option row. Avoid Playwright actionability (virtual list never "stable"). */
+async function clickUniqueOptionInPanel(
+  root: Locator,
+  option: string,
+): Promise<OptionPickResult> {
+  type OptEl = {
+    classList: Iterable<string>;
+    getAttribute: (name: string) => string | null;
+    textContent: string | null;
+    click: () => void;
+    dispatchEvent: (e: unknown) => boolean;
+    getBoundingClientRect: () => { width: number; height: number };
+  };
+  const result = await root
+    .evaluate((panel: { querySelectorAll: (s: string) => Iterable<OptEl> }, opt: string) => {
+      const styleOf = (el: object) =>
+        (
+          globalThis as unknown as {
+            getComputedStyle: (e: object) => {
+              display: string;
+              visibility: string;
+              opacity: string;
+            };
+          }
+        ).getComputedStyle(el);
+      const vis = (el: OptEl): boolean => {
+        const s = styleOf(el);
+        const r = el.getBoundingClientRect();
+        return (
+          s.display !== "none" &&
+          s.visibility !== "hidden" &&
+          Number(s.opacity) !== 0 &&
+          r.width > 0 &&
+          r.height > 0
+        );
+      };
+      const isContent = (el: OptEl): boolean => {
+        for (const c of el.classList) {
+          if (/(^|-)select-item-option-content$/.test(c)) return true;
+        }
+        return false;
+      };
+      const isRow = (el: OptEl): boolean => {
+        if (isContent(el)) return false;
+        if (el.getAttribute("role") === "option") return true;
+        for (const c of el.classList) {
+          if (/(^|-)select-item-option$/.test(c)) return true;
+          if (/(^|-)select-item$/.test(c)) return true;
+        }
+        return false;
+      };
+      const norm = (t: string): string => t.replace(/\s+/g, " ").trim();
+      const matches = (el: OptEl): boolean => {
+        const o = norm(opt);
+        if (!o) return false;
+        const title = norm(el.getAttribute("title") || "");
+        const text = norm(el.textContent || "");
+        if (title === o || text === o) return true;
+        if (title.startsWith(o) && /[\s\-_|/（(]/.test(title[o.length] ?? "")) {
+          return true;
+        }
+        if (text.startsWith(o) && /[\s\-_|/（(]/.test(text[o.length] ?? "")) {
+          return true;
+        }
+        if (title.split(/[\s\-_|/,，、]+/).includes(o)) return true;
+        if (text.split(/[\s\-_|/,，、]+/).includes(o)) return true;
+        return false;
+      };
+      const rows = [...panel.querySelectorAll("*")].filter(isRow).filter(vis);
+      const hits = rows.filter(matches);
+      if (hits.length > 1) return "ambiguous";
+      if (hits.length === 0) return "miss";
+      // Dispatch on the row itself. page.mouse at this box can hit another
+      // still-open Select (类型 overlaying 项目).
+      const ME = (
+        globalThis as unknown as {
+          MouseEvent: new (t: string, i?: Record<string, unknown>) => Event;
+          window: unknown;
+        }
+      );
+      const opts = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: ME.window,
+        buttons: 1,
+      };
+      const row = hits[0]!;
+      for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+        row.dispatchEvent(new ME.MouseEvent(t, opts));
+      }
+      return "ok";
+    }, option, { timeout: 2_000 })
+    .catch(() => "miss" as const);
+  return result === "ok" || result === "ambiguous" ? result : "miss";
+}
+
+function visibleDropdownPanels(page: Page): Locator {
+  return page.locator(SELECT_DROPDOWN_PANEL_SEL).filter({ visible: true });
 }
 
 async function pickUniqueOption(
   page: Page,
   option: string,
 ): Promise<DomAttempt> {
-  const dropdowns = page.locator(SELECT_DROPDOWN_OPEN_SEL);
-  const visibleDd = dropdowns.filter({ visible: true });
-  const ddCount = await visibleDd.count().catch(() => 0);
-  const root = ddCount > 0 ? visibleDd : page;
-  const loose = looseNameRe(option);
+  const panels = visibleDropdownPanels(page);
+  const n = await panels.count().catch(() => 0);
+  // Never fall back to the whole page: table cells reuse the same numbers.
+  if (n === 0) return "miss";
 
-  const locs: Locator[] = [
-    root.getByRole("option", { name: loose }),
-    root.getByRole("option", { name: option, exact: true }),
-    root.getByText(option, { exact: true }),
-    root.locator("[class*='-select-item']").filter({ hasText: loose }),
-  ];
-  const hit = await firstUnique(locs);
-  if (hit !== "miss" && hit !== "ambiguous") {
-    await clickOption(hit);
-    return "ok";
+  let sawAmbiguous = false;
+  // Newest panel first: antd appends the just-opened list; an older
+  // 「类型」dropdown may still be in DOM over 「项目」.
+  for (let i = n - 1; i >= 0; i--) {
+    const clicked = await clickUniqueOptionInPanel(panels.nth(i), option);
+    if (clicked === "ok") return "ok";
+    if (clicked === "ambiguous") sawAmbiguous = true;
   }
-  if (hit === "ambiguous") return "ambiguous";
-  return pickOptionContaining(page, option);
+  return sawAmbiguous ? "ambiguous" : "miss";
 }
 
-/** After filter: click the one visible option whose text carries the typed name. */
-async function pickOptionContaining(
+type WalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (s: string) => Iterable<WalkEl>;
+  querySelector: (s: string) => WalkEl | null;
+  click: () => void;
+  dispatchEvent: (e: unknown) => boolean;
+  focus?: () => void;
+  getAttribute: (n: string) => string | null;
+  setAttribute: (n: string, v: string) => void;
+  removeAttribute: (n: string) => void;
+};
+
+type DocLike = {
+  querySelectorAll: (s: string) => Iterable<WalkEl>;
+  querySelector: (s: string) => WalkEl | null;
+  body: WalkEl | null;
+};
+
+async function dialogOrBody(page: Page): Promise<Locator> {
+  const scope = page.getByRole("dialog").first();
+  if (
+    (await scope.count().catch(() => 0)) > 0 &&
+    (await scope.isVisible().catch(() => false))
+  ) {
+    return scope;
+  }
+  return page.locator("body");
+}
+
+/**
+ * Mark the Select shell by form label. Open path: mute leftover
+ * dropdowns, then Playwright click the mark (antd wants mousedown).
+ * Bare coordinate click hits whatever overlay sits on the box
+ * (类型 list covering 项目 → 按化合物).
+ */
+async function markSelectByLabel(
   page: Page,
+  field: string,
+  attr: string,
+): Promise<boolean> {
+  return page
+    .evaluate(
+      (args: { want: string; attr: string }) => {
+        const doc = (
+          globalThis as unknown as { document: DocLike }
+        ).document;
+        for (const n of doc.querySelectorAll(`[${args.attr}]`)) {
+          n.removeAttribute(args.attr);
+        }
+        const vis = (node: WalkEl) => {
+          const r = node.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const dialogs = [...doc.querySelectorAll("[role='dialog']")].filter(vis);
+        const root = dialogs[0] ?? doc.body;
+        if (!root) return false;
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(args.want);
+        const isItemRoot = (node: WalkEl) => {
+          for (const c of node.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        for (const item of [...root.querySelectorAll("*")].filter(isItemRoot)) {
+          if (!vis(item)) continue;
+          let label = "";
+          for (const n of item.querySelectorAll("label")) {
+            label += n.textContent || "";
+          }
+          if (norm(label) !== wantN) continue;
+          const selector =
+            item.querySelector("[class*='-select-selector']") || item;
+          selector.setAttribute(args.attr, "1");
+          return true;
+        }
+        return false;
+      },
+      { want: field, attr },
+    )
+    .catch(() => false);
+}
+
+async function muteSelectDropdowns(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      const doc = (
+        globalThis as unknown as { document: DocLike }
+      ).document;
+      for (const el of doc.querySelectorAll("[class*='-select-dropdown']")) {
+        const style = (
+          el as WalkEl & { style: { pointerEvents: string } }
+        ).style;
+        if (!el.getAttribute("data-baa-pe")) {
+          el.setAttribute("data-baa-pe", style.pointerEvents);
+        }
+        style.pointerEvents = "none";
+      }
+    })
+    .catch(() => undefined);
+}
+
+async function unmuteSelectDropdowns(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      const doc = (
+        globalThis as unknown as { document: DocLike }
+      ).document;
+      for (const el of doc.querySelectorAll("[data-baa-pe]")) {
+        const style = (
+          el as WalkEl & { style: { pointerEvents: string } }
+        ).style;
+        style.pointerEvents = el.getAttribute("data-baa-pe") || "";
+        el.removeAttribute("data-baa-pe");
+      }
+    })
+    .catch(() => undefined);
+}
+
+async function openSelectByLabel(page: Page, field: string): Promise<boolean> {
+  const marked = await markSelectByLabel(page, field, BAA_OPEN_ATTR);
+  if (!marked) return false;
+  const loc = page.locator(`[${BAA_OPEN_ATTR}="1"]`);
+  // Leftover 「类型」list often covers 「项目」. Mute it so a trusted
+  // Playwright click cannot select 「按化合物」.
+  await muteSelectDropdowns(page);
+  let opened = await loc
+    .click({ force: true, timeout: 2_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!opened) {
+    opened = await loc
+      .evaluate(
+        (el: WalkEl) => {
+          const ME = (
+            globalThis as unknown as {
+              MouseEvent: new (t: string, i?: Record<string, unknown>) => Event;
+              window: unknown;
+            }
+          );
+          const opts = {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: ME.window,
+            buttons: 1,
+          };
+          for (const t of [
+            "pointerdown",
+            "mousedown",
+            "pointerup",
+            "mouseup",
+            "click",
+          ]) {
+            el.dispatchEvent(new ME.MouseEvent(t, opts));
+          }
+          el.focus?.();
+          return true;
+        },
+        undefined,
+        { timeout: 2_000 },
+      )
+      .catch(() => false);
+  }
+  await unmuteSelectDropdowns(page);
+  await loc
+    .evaluate((el: WalkEl, attr: string) => {
+      el.removeAttribute(attr);
+    }, BAA_OPEN_ATTR)
+    .catch(() => undefined);
+  return opened;
+}
+
+async function selectedTitlesByLabel(
+  page: Page,
+  field: string,
+): Promise<string[]> {
+  const root = await dialogOrBody(page);
+  return root
+    .evaluate(
+      (el: WalkEl, want: string) => {
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(want);
+        const vis = (node: WalkEl) => {
+          const r = node.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isItemRoot = (node: WalkEl) => {
+          for (const c of node.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        for (const item of [...el.querySelectorAll("*")].filter(isItemRoot)) {
+          if (!vis(item)) continue;
+          let label = "";
+          for (const n of item.querySelectorAll("label")) {
+            label += n.textContent || "";
+          }
+          if (norm(label) !== wantN) continue;
+          const titles: string[] = [];
+          for (const n of item.querySelectorAll("[class*='select-selection-item']")) {
+            const t = (n.getAttribute("title") || n.textContent || "").replace(
+              /\s+/g,
+              " ",
+            ).trim();
+            if (t) titles.push(t);
+          }
+          return titles;
+        }
+        return [];
+      },
+      field,
+      { timeout: 800 },
+    )
+    .catch(() => [] as string[]);
+}
+
+const SELECT_SEARCH_IN_ITEM =
+  "input[type='search'], input[class*='select-selection-search-input']";
+
+async function markSelectSearch(
+  page: Page,
+  field: string,
+): Promise<boolean> {
+  return page
+    .evaluate(
+      (args: { want: string; attr: string; searchSel: string }) => {
+        const doc = (
+          globalThis as unknown as { document: DocLike }
+        ).document;
+        for (const n of doc.querySelectorAll(`[${args.attr}]`)) {
+          n.removeAttribute(args.attr);
+        }
+        const vis = (node: WalkEl) => {
+          const r = node.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const dialogs = [...doc.querySelectorAll("[role='dialog']")].filter(vis);
+        const root = dialogs[0] ?? doc.body;
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(args.want);
+        const isItemRoot = (node: WalkEl) => {
+          for (const c of node.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        let input: WalkEl | null = null;
+        if (root) {
+          for (const item of [...root.querySelectorAll("*")].filter(isItemRoot)) {
+            if (!vis(item)) continue;
+            let label = "";
+            for (const n of item.querySelectorAll("label")) {
+              label += n.textContent || "";
+            }
+            if (norm(label) !== wantN) continue;
+            input = item.querySelector(args.searchSel);
+            break;
+          }
+        }
+        if (!input) {
+          for (const panel of [...doc.querySelectorAll("[class*='-select-dropdown']")]) {
+            let hidden = false;
+            for (const c of panel.classList) {
+              if (c.includes("hidden")) hidden = true;
+            }
+            if (hidden || !vis(panel)) continue;
+            input = panel.querySelector(args.searchSel);
+            if (input) break;
+          }
+        }
+        if (!input) return false;
+        input.setAttribute(args.attr, "1");
+        return true;
+      },
+      { want: field, attr: BAA_SEARCH_ATTR, searchSel: SELECT_SEARCH_IN_ITEM },
+    )
+    .catch(() => false);
+}
+
+async function typeOpenSelectFilter(
+  page: Page,
+  field: string,
   option: string,
-): Promise<DomAttempt> {
-  const root = page.locator(SELECT_DROPDOWN_OPEN_SEL).filter({ visible: true });
-  if ((await root.count().catch(() => 0)) === 0) return "miss";
-  const items = root
-    .locator("[role='option'], [class*='-select-item']")
-    .filter({ visible: true });
-  const n = Math.min(await items.count().catch(() => 0), 30);
-  const hits: Locator[] = [];
-  for (let i = 0; i < n; i++) {
-    const el = items.nth(i);
-    const text = normSelectValue(
-      await el
-        .evaluate((node: { innerText?: string; textContent?: string | null }) =>
-          String(node.innerText || node.textContent || "").trim(),
-        )
-        .catch(() => ""),
-    );
-    if (!text || EMPTY_OPTION.test(text)) continue;
-    if (optionTextMatches(text, option)) hits.push(el);
+): Promise<boolean> {
+  const marked = await markSelectSearch(page, field);
+  if (!marked) return false;
+  const input = page.locator(`[${BAA_SEARCH_ATTR}="1"]`);
+  const clearMark = async () => {
+    await input
+      .evaluate((el: WalkEl, attr: string) => {
+        el.removeAttribute(attr);
+      }, BAA_SEARCH_ATTR)
+      .catch(() => undefined);
+  };
+  try {
+    await input.fill(option, { force: true, timeout: 2_000 });
+    await clearMark();
+    return true;
+  } catch {
+    const typed = await input
+      .evaluate(
+        (el: { value: string; dispatchEvent: (e: unknown) => void }, val: string) => {
+          const proto = (
+            globalThis as unknown as {
+              HTMLInputElement: { prototype: object };
+              Object: {
+                getOwnPropertyDescriptor: (
+                  o: object,
+                  p: string,
+                ) => { set?: (v: string) => void } | undefined;
+              };
+              InputEvent: new (
+                type: string,
+                init?: { bubbles?: boolean; inputType?: string; data?: string },
+              ) => unknown;
+              Event: new (type: string, init?: { bubbles?: boolean }) => unknown;
+            }
+          );
+          const setter = proto.Object.getOwnPropertyDescriptor(
+            proto.HTMLInputElement.prototype,
+            "value",
+          )?.set;
+          if (setter) setter.call(el, val);
+          else el.value = val;
+          el.dispatchEvent(
+            new proto.InputEvent("input", {
+              bubbles: true,
+              inputType: "insertText",
+              data: val,
+            }),
+          );
+          el.dispatchEvent(new proto.Event("change", { bubbles: true }));
+          return true;
+        },
+        option,
+      )
+      .catch(() => false);
+    await clearMark();
+    return typed;
   }
-  if (hits.length === 1) {
-    await clickOption(hits[0]!);
-    return "ok";
-  }
-  if (hits.length > 1) return "ambiguous";
-  return "miss";
+}
+
+async function closeSelectByLabel(page: Page, field: string): Promise<void> {
+  const open = visibleDropdownPanels(page);
+  if ((await open.count().catch(() => 0)) === 0) return;
+  await open
+    .first()
+    .waitFor({ state: "hidden", timeout: 400 })
+    .catch(() => undefined);
+  if ((await visibleDropdownPanels(page).count().catch(() => 0)) === 0) return;
+  await openSelectByLabel(page, field).catch(() => false);
 }
 
 export async function tryDropdownSelect(
@@ -745,6 +1067,212 @@ export async function tryDropdownSelect(
   const wanted = options.map((o) => o.trim()).filter(Boolean);
   if (wanted.length === 0) return "miss";
 
+  const already = await selectedTitlesByLabel(page, field);
+  const pending = wanted.filter((option) => !isAlreadySelected(already, option));
+  if (pending.length === 0) return "ok";
+
+  const opened = await openSelectByLabel(page, field);
+  if (!opened) return "miss";
+
+  const panelOpen = await visibleDropdownPanels(page)
+    .first()
+    .waitFor({ state: "visible", timeout: DROPDOWN_OPEN_MS })
+    .then(() => true)
+    .catch(() => false);
+  // Closed list + typing into the hidden search looks like the value
+  // was chosen (「219606」 in the box) but nothing was picked.
+  if (!panelOpen) return "miss";
+
+  let last: DomAttempt = "ok";
+  for (const option of pending) {
+    const selected = await selectedTitlesByLabel(page, field);
+    if (isAlreadySelected(selected, option)) continue;
+    last = await pickUniqueOption(page, option);
+    if (last === "miss") {
+      const filtered = await typeOpenSelectFilter(page, field, option);
+      if (filtered) {
+        await waitFilteredOption(page, option);
+        last = await pickUniqueOption(page, option);
+      }
+    }
+    if (last !== "ok") {
+      await closeSelectByLabel(page, field);
+      return last;
+    }
+  }
+
+  await closeSelectByLabel(page, field);
+  return "ok";
+}
+
+const PICKER_DROPDOWN_SEL =
+  "[class*='-picker-dropdown']:not([class*='hidden'])";
+const PICKER_OPEN_MS = 3_000;
+
+function visiblePickerDropdowns(page: Page): Locator {
+  return page.locator(PICKER_DROPDOWN_SEL).filter({ visible: true });
+}
+
+async function tokenEndsPicker(
+  loc: Locator,
+): Promise<boolean> {
+  return loc
+    .evaluate((el: { classList: Iterable<string> }) => {
+      for (const c of el.classList) {
+        if (/(^|-)picker$/.test(c)) return true;
+      }
+      return false;
+    })
+    .catch(() => false);
+}
+
+async function pickerShellOf(control: Locator): Promise<Locator> {
+  if (await tokenEndsPicker(control)) return control;
+  let cur = control;
+  for (let i = 0; i < 8; i++) {
+    cur = cur.locator("xpath=..");
+    if (await tokenEndsPicker(cur)) return cur;
+  }
+  return control;
+}
+
+async function pickerInputs(shell: Locator): Promise<Locator[]> {
+  const inputs = shell.locator("input:not([type='hidden'])");
+  const n = await inputs.count().catch(() => 0);
+  const out: Locator[] = [];
+  for (let i = 0; i < n; i++) {
+    const inp = inputs.nth(i);
+    if (await inp.isVisible().catch(() => false)) out.push(inp);
+  }
+  return out;
+}
+
+async function inViewCell(
+  panel: Locator,
+  iso: string,
+): Promise<Locator | "miss" | "ambiguous"> {
+  return uniqueVisible(
+    panel.locator(`[class*='-picker-cell-in-view'][title='${iso}']`),
+  );
+}
+
+async function inViewTitles(panel: Locator): Promise<string[]> {
+  return panel
+    .locator("[class*='-picker-cell-in-view'][title]")
+    .evaluateAll((els) =>
+      els
+        .map((el) => el.getAttribute("title") || "")
+        .filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
+    )
+    .catch(() => []);
+}
+
+async function clickPickerNav(
+  panel: Locator,
+  kind: "prev-year" | "prev-month" | "next-month" | "next-year",
+): Promise<boolean> {
+  const sel =
+    kind === "prev-year"
+      ? "[class*='-picker-header-super-prev-btn']"
+      : kind === "next-year"
+        ? "[class*='-picker-header-super-next-btn']"
+        : kind === "prev-month"
+          ? "[class$='-picker-header-prev-btn'], [class*='-picker-header-prev-btn ']"
+          : "[class$='-picker-header-next-btn'], [class*='-picker-header-next-btn ']";
+  const btn = panel.locator(sel).filter({ visible: true });
+  if ((await btn.count().catch(() => 0)) === 0) return false;
+  await btn.first().click({ timeout: 2_000 }).catch(() => undefined);
+  return true;
+}
+
+async function gotoPickerMonth(
+  panel: Locator,
+  iso: string,
+): Promise<DomAttempt> {
+  for (let i = 0; i < 36; i++) {
+    const hit = await inViewCell(panel, iso);
+    if (hit !== "miss") return hit === "ambiguous" ? "ambiguous" : "ok";
+    const titles = await inViewTitles(panel);
+    if (titles.length === 0) return "miss";
+    const min = titles.reduce((a, b) => (a < b ? a : b));
+    const max = titles.reduce((a, b) => (a > b ? a : b));
+    if (iso < min) {
+      const yearGap = Number(min.slice(0, 4)) - Number(iso.slice(0, 4));
+      const moved = await clickPickerNav(
+        panel,
+        yearGap > 0 ? "prev-year" : "prev-month",
+      );
+      if (!moved) return "miss";
+    } else if (iso > max) {
+      const yearGap = Number(iso.slice(0, 4)) - Number(max.slice(0, 4));
+      const moved = await clickPickerNav(
+        panel,
+        yearGap > 0 ? "next-year" : "next-month",
+      );
+      if (!moved) return "miss";
+    } else {
+      return "miss";
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return "miss";
+}
+
+async function pickIsoDate(
+  page: Page,
+  input: Locator,
+  iso: string,
+): Promise<DomAttempt> {
+  const already = await input.inputValue().catch(() => "");
+  if (already.replace(/\//g, "-").slice(0, 10) === iso) return "ok";
+
+  await input.click({ timeout: 3_000 });
+  await visiblePickerDropdowns(page)
+    .first()
+    .waitFor({ state: "visible", timeout: PICKER_OPEN_MS })
+    .catch(() => undefined);
+
+  const panels = visiblePickerDropdowns(page);
+  const n = await panels.count().catch(() => 0);
+  if (n === 0) return "miss";
+
+  let sawAmbiguous = false;
+  for (let i = 0; i < n; i++) {
+    const panel = panels.nth(i);
+    const nav = await gotoPickerMonth(panel, iso);
+    if (nav === "ambiguous") {
+      sawAmbiguous = true;
+      continue;
+    }
+    if (nav !== "ok") continue;
+    const cell = await inViewCell(panel, iso);
+    if (cell === "ambiguous") {
+      sawAmbiguous = true;
+      continue;
+    }
+    if (cell === "miss") continue;
+    await cell.click({ timeout: 3_000 });
+    return "ok";
+  }
+  return sawAmbiguous ? "ambiguous" : "miss";
+}
+
+async function collapsePicker(page: Page, shell: Locator): Promise<void> {
+  const open = visiblePickerDropdowns(page);
+  await open
+    .first()
+    .waitFor({ state: "hidden", timeout: 400 })
+    .catch(() => undefined);
+  if ((await open.count().catch(() => 0)) === 0) return;
+  await shell.click({ timeout: 2_000, position: { x: 4, y: 4 } }).catch(
+    () => undefined,
+  );
+}
+
+async function resolvePicker(
+  page: Page,
+  field: string,
+): Promise<{ shell: Locator; inputs: Locator[] } | "miss"> {
   const scope = page.getByRole("dialog").first();
   const root =
     (await scope.count().catch(() => 0)) > 0 &&
@@ -757,47 +1285,43 @@ export async function tryDropdownSelect(
   } catch {
     return "miss";
   }
+  const shell = await pickerShellOf(control);
+  const inputs = await pickerInputs(shell);
+  if (inputs.length === 0) return "miss";
+  return { shell, inputs };
+}
 
-  const already = await selectedSelectValues(control);
-  const pending = wanted.filter((option) => !isAlreadySelected(already, option));
-  if (pending.length === 0) return "ok";
+/** Single DatePicker: one ISO date, one visible input. */
+export async function tryDateFill(
+  page: Page,
+  field: string,
+  date: string,
+): Promise<DomAttempt> {
+  const found = await resolvePicker(page, field);
+  if (found === "miss") return "miss";
+  // A range widget (开始/结束) is not a single DatePicker.
+  if (found.inputs.length !== 1) return "miss";
+  const attempt = await pickIsoDate(page, found.inputs[0]!, date);
+  await collapsePicker(page, found.shell);
+  return attempt;
+}
 
-  try {
-    await clickSelectTrigger(control);
-  } catch {
-    return "miss";
+/** RangePicker: start + end ISO dates, two visible inputs. */
+export async function tryDateRangeFill(
+  page: Page,
+  field: string,
+  start: string,
+  end: string,
+): Promise<DomAttempt> {
+  const found = await resolvePicker(page, field);
+  if (found === "miss") return "miss";
+  if (found.inputs.length < 2) return "miss";
+  const first = await pickIsoDate(page, found.inputs[0]!, start);
+  if (first !== "ok") {
+    await collapsePicker(page, found.shell);
+    return first;
   }
-
-  const dropdown = page.locator(
-    "[class*='-select-dropdown']:not([class*='hidden'])",
-  );
-  await dropdown
-    .filter({ visible: true })
-    .first()
-    .waitFor({ state: "visible", timeout: DROPDOWN_OPEN_MS })
-    .catch(() => undefined);
-
-  let last: DomAttempt = "ok";
-  for (const option of pending) {
-    const selected = await selectedSelectValues(control);
-    if (isAlreadySelected(selected, option)) continue;
-    last = await pickUniqueOption(page, option);
-    // Search only when the option is not mounted (virtual list).
-    // antd/susar always has a hidden type=search input; filling it on a
-    // non-filter Select (类型) empties the list and used to fail this step.
-    if (last === "miss") {
-      const filtered = await typeSelectFilter(page, control, option);
-      if (filtered) {
-        await waitFilteredOption(page, option);
-        last = await pickUniqueOption(page, option);
-      }
-    }
-    if (last !== "ok") {
-      await collapseSelectDropdown(page, control);
-      return last;
-    }
-  }
-
-  await collapseSelectDropdown(page, control);
-  return "ok";
+  const second = await pickIsoDate(page, found.inputs[1]!, end);
+  await collapsePicker(page, found.shell);
+  return second;
 }

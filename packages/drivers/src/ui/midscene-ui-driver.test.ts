@@ -555,7 +555,7 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
       const body = src.slice(brace, nextAsync);
       expect(body).not.toMatch(/await this\.ensureAgent\(\)/);
     }
-    expect(src).not.toMatch(/STAGE_DEFAULT\s*=\s*"playwright_first"/);
+    expect(src).not.toMatch(/STAGE_DEFAULT\s*=\s*"/);
   });
 });
 
@@ -1161,10 +1161,11 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
                  };
                });
              };
-             document.getElementById('proj-sel').onclick = () => {
+             // rc-select/antd opens on mousedown, not HTMLElement.click().
+             document.getElementById('proj-sel').addEventListener('mousedown', () => {
                document.getElementById('dd').style.display = 'block';
                render();
-             };
+             });
              document.getElementById('proj-search').addEventListener('input', (e) => {
                q = e.target.value;
                render();
@@ -1189,6 +1190,559 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             expect(await page.locator("#proj-shown").innerText()).toBe(
               "219606 项目A",
             );
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "does not type the option into search when the list never opens",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <input id="proj-search" type="search"
+                       class="susar-select-selection-search-input"
+                       style="min-width:48px;min-height:20px" />
+                     <span id="proj-shown">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act(
+                "在弹窗中操作「项目」选择框：打开选项并明确选择试验编号 219606",
+              ),
+            ).rejects.toThrow(/未找到下拉字段「项目」或选项/);
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#proj-search").inputValue()).toBe("");
+            expect(await page.locator("#proj-shown").innerText()).toBe("请选择");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "does not pick 类型 option that covers the 项目 selector",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务" style="position:relative;padding:16px">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>类型</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="type-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <span class="susar-select-selection-item" id="type-shown"
+                       title="按项目生成中心任务">按项目生成中心任务</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:32px;padding:4px;border:1px solid #ccc">
+                     <span id="proj-shown">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="type-dd"
+             style="position:fixed;z-index:10000;background:#fff;border:1px solid #999">
+             <div class="susar-select-item" role="option" id="opt-comp">按化合物生成中心任务</div>
+             <div class="susar-select-item" role="option">按项目生成中心任务</div>
+           </div>
+           <div class="susar-select-dropdown" id="proj-dd" style="display:none">
+             <div class="susar-select-item" role="option" title="219606">219606</div>
+           </div>
+           <script>
+             const cover = () => {
+               const r = document.getElementById('proj-sel').getBoundingClientRect();
+               const dd = document.getElementById('type-dd');
+               dd.style.left = r.left + 'px';
+               dd.style.top = r.top + 'px';
+               dd.style.width = Math.max(r.width, 200) + 'px';
+             };
+             cover();
+             document.getElementById('opt-comp').onclick = () => {
+               document.getElementById('type-shown').textContent = '按化合物生成中心任务';
+               document.getElementById('type-shown').setAttribute('title', '按化合物生成中心任务');
+             };
+             document.getElementById('proj-sel').addEventListener('mousedown', () => {
+               document.getElementById('type-dd').style.display = 'none';
+               document.getElementById('proj-dd').style.display = 'block';
+             });
+             document.querySelectorAll('#proj-dd .susar-select-item').forEach((el) => {
+               el.onclick = () => {
+                 document.getElementById('proj-shown').textContent = el.getAttribute('title');
+                 document.getElementById('proj-dd').style.display = 'none';
+               };
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "在弹窗中操作「项目」选择框：打开选项并明确选择试验编号 219606",
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#type-shown").innerText()).toBe(
+              "按项目生成中心任务",
+            );
+            expect(await page.locator("#proj-shown").innerText()).toBe("219606");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "nested listbox + option-content is still one unique option (212358)",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务的项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <input type="search" class="susar-select-selection-search-input"
+                       style="opacity:0;width:0;height:0;border:0;padding:0" />
+                     <span id="proj-shown">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div role="listbox">
+               <div class="susar-select-item susar-select-item-option" role="option" title="224295">
+                 <div class="susar-select-item-option-content">224295</div>
+               </div>
+               <div class="susar-select-item susar-select-item-option" role="option" title="212358">
+                 <div class="susar-select-item-option-content">212358</div>
+               </div>
+               <div class="susar-select-item susar-select-item-option" role="option" title="300383">
+                 <div class="susar-select-item-option-content">300383</div>
+               </div>
+             </div>
+           </div>
+           <div role="listbox" id="proj_list" style="width:0;height:0;overflow:hidden">
+             <div role="option" aria-label="224295">p224295</div>
+             <div role="option" aria-label="212358">p212358</div>
+             <div role="option" aria-label="300383">p300383</div>
+           </div>
+           <script>
+             document.getElementById('proj-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+             document.querySelectorAll('#dd [role=option]').forEach((el) => {
+               el.onclick = (e) => {
+                 e.stopPropagation();
+                 document.getElementById('proj-shown').textContent =
+                   el.getAttribute('title') || '';
+                 document.getElementById('dd').style.display = 'none';
+               };
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "在弹窗中操作「生成任务的项目」选择框：打开选项并明确选择试验编号 212358",
+            );
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#proj-shown").innerText()).toBe("212358");
+            expect(await page.getByRole("dialog").count()).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "project option without role=option is clicked by title (212358 on first page)",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务的项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">
+                     <input type="search" class="susar-select-selection-search-input"
+                       style="opacity:0;width:0;height:0;border:0;padding:0" />
+                     <span id="proj-shown">请选择</span>
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div class="susar-select-item susar-select-item-option" title="8ac08253">
+               <div class="susar-select-item-option-content">8ac08253</div>
+             </div>
+             <div class="susar-select-item susar-select-item-option" title="224295">
+               <div class="susar-select-item-option-content">224295</div>
+             </div>
+             <div class="susar-select-item susar-select-item-option" title="212358">
+               <div class="susar-select-item-option-content">212358</div>
+             </div>
+             <div class="susar-select-item susar-select-item-option" title="300383">
+               <div class="susar-select-item-option-content">300383</div>
+             </div>
+           </div>
+           <script>
+             document.getElementById('proj-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+             document.querySelectorAll('#dd .susar-select-item-option').forEach((el) => {
+               el.onclick = (e) => {
+                 e.stopPropagation();
+                 document.getElementById('proj-shown').textContent =
+                   el.getAttribute('title') || '';
+                 document.getElementById('dd').style.display = 'none';
+               };
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            const started = Date.now();
+            await ui.act(
+              "在弹窗中操作「生成任务的项目」选择框：打开选项并明确选择试验编号 212358",
+            );
+            expect(Date.now() - started).toBeLessThan(5000);
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#proj-shown").innerText()).toBe("212358");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "two sibling options with the same name stay ambiguous (no .first())",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务的项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select">
+                   <div class="susar-select-selector" id="proj-sel"
+                     style="min-height:24px;padding:4px;border:1px solid #ccc">请选择</div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-select-dropdown" id="dd" style="display:none">
+             <div role="listbox">
+               <div class="susar-select-item" role="option">212358 项目A</div>
+               <div class="susar-select-item" role="option">212358 项目B</div>
+             </div>
+           </div>
+           <script>
+             document.getElementById('proj-sel').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act(
+                "在弹窗中操作「生成任务的项目」选择框：打开选项并明确选择试验编号 212358",
+              ),
+            ).rejects.toThrow(/匹配到多个下拉选项|不会回退视觉模型/);
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dropdown-select",
+              fallbackReason: "ambiguous-locator",
+            });
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "date range picker clicks unique calendar cells with modelCalls=0",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>个例任务分发时间</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker susar-picker-range" id="range">
+                   <div class="susar-picker-input">
+                     <input id="start" readonly placeholder="开始日期" />
+                   </div>
+                   <div class="susar-picker-input">
+                     <input id="end" readonly placeholder="结束日期" />
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-picker-dropdown" id="dd" style="display:none">
+             <div class="susar-picker-header">
+               <button type="button" class="susar-picker-header-prev-btn" id="prev">‹</button>
+               <span id="hdr">2026年 8月</span>
+               <button type="button" class="susar-picker-header-next-btn" id="next">›</button>
+             </div>
+             <table><tbody><tr id="cells"></tr></tbody></table>
+           </div>
+           <script>
+             let month = 8;
+             const render = () => {
+               document.getElementById('hdr').textContent = '2026年 ' + month + '月';
+               const mm = String(month).padStart(2, '0');
+               document.getElementById('cells').innerHTML =
+                 '<td class="susar-picker-cell susar-picker-cell-in-view" title="2026-' + mm + '-01">1</td>' +
+                 '<td class="susar-picker-cell susar-picker-cell-in-view" title="2026-' + mm + '-10">10</td>';
+             };
+             render();
+             const open = () => { document.getElementById('dd').style.display = 'block'; };
+             document.getElementById('start').onclick = open;
+             document.getElementById('end').onclick = open;
+             document.getElementById('prev').onclick = () => { month = Math.max(1, month - 1); render(); };
+             document.getElementById('next').onclick = () => { month = Math.min(12, month + 1); render(); };
+             document.getElementById('cells').addEventListener('click', (e) => {
+               const td = e.target.closest('td');
+               if (!td || !td.getAttribute('title')) return;
+               const start = document.getElementById('start');
+               const end = document.getElementById('end');
+               if (!start.value) start.value = td.getAttribute('title');
+               else {
+                 end.value = td.getAttribute('title');
+                 document.getElementById('dd').style.display = 'none';
+               }
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10（开始早于结束）",
+            );
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "date-range",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#start").inputValue()).toBe("2026-07-01");
+            expect(await page.locator("#end").inputValue()).toBe("2026-07-10");
+            expect(await page.getByRole("dialog").count()).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "date range miss does not fall back to aiAct",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>个例任务分发时间</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker susar-picker-range">
+                   <div class="susar-picker-input"><input readonly placeholder="开始日期" /></div>
+                   <div class="susar-picker-input"><input readonly placeholder="结束日期" /></div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act(
+                "将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10",
+              ),
+            ).rejects.toThrow(/未找到日期|不会回退视觉模型/);
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "date-range",
+              fallbackReason: "locator-miss",
+            });
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "single DatePicker clicks unique calendar cell with modelCalls=0",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>报告日期</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker">
+                   <div class="susar-picker-input">
+                     <input id="day" readonly placeholder="请选择日期" />
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>
+           <div class="susar-picker-dropdown" id="dd" style="display:none">
+             <div class="susar-picker-header">
+               <button type="button" class="susar-picker-header-prev-btn" id="prev">‹</button>
+               <span id="hdr">2026年 8月</span>
+               <button type="button" class="susar-picker-header-next-btn" id="next">›</button>
+             </div>
+             <table><tbody><tr id="cells"></tr></tbody></table>
+           </div>
+           <script>
+             let month = 8;
+             const render = () => {
+               document.getElementById('hdr').textContent = '2026年 ' + month + '月';
+               const mm = String(month).padStart(2, '0');
+               document.getElementById('cells').innerHTML =
+                 '<td class="susar-picker-cell susar-picker-cell-in-view" title="2026-' + mm + '-01">1</td>';
+             };
+             render();
+             document.getElementById('day').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+             document.getElementById('prev').onclick = () => { month = Math.max(1, month - 1); render(); };
+             document.getElementById('next').onclick = () => { month = Math.min(12, month + 1); render(); };
+             document.getElementById('cells').addEventListener('click', (e) => {
+               const td = e.target.closest('td');
+               if (!td || !td.getAttribute('title')) return;
+               document.getElementById('day').value = td.getAttribute('title');
+               document.getElementById('dd').style.display = 'none';
+             });
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("将「报告日期」填 2026-07-01");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "date-picker",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#day").inputValue()).toBe("2026-07-01");
+            expect(await page.getByRole("dialog").count()).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "single DatePicker miss does not fall back to aiAct",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>报告日期</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker">
+                   <div class="susar-picker-input">
+                     <input readonly placeholder="请选择日期" />
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(ui.act("将「报告日期」填 2026-07-01")).rejects.toThrow(
+              /未找到日期|不会回退视觉模型/,
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "date-picker",
+              fallbackReason: "locator-miss",
+            });
           },
         );
       },
@@ -1275,6 +1829,39 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             });
             expect(ui.getLastExec()?.backend).toBe("playwright");
             expect(ui.getLastExec()?.modelCalls).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act DOM断言 leftover runs assertDom not aiAct",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>生成任务的中心名称</label></div>
+               <div class="susar-form-item-control">
+                 <input class="susar-input susar-input-disabled" disabled value="中心A" />
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("DOM断言 scope=生成任务 field=生成任务的中心名称");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "assertDom",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
           },
         );
       },

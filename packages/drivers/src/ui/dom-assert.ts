@@ -170,8 +170,11 @@ async function formItemLabelText(item: Locator): Promise<string> {
   // another Select closes, labels keep shifting and each item burned 30s
   // (生成任务的项目 hung ~5min).
   const text = await label
-    .evaluate((el: { innerText?: string; textContent?: string | null }) =>
-      String(el.innerText || el.textContent || "").trim(),
+    .evaluate(
+      (el: { innerText?: string; textContent?: string | null }) =>
+        String(el.innerText || el.textContent || "").trim(),
+      undefined,
+      { timeout: 800 },
     )
     .catch(() => "");
   return text;
@@ -227,6 +230,17 @@ async function dedupeLocators(locs: Locator[]): Promise<Locator[]> {
   return unique;
 }
 
+function isSelectSearchInputEl(el: {
+  matches?: (s: string) => boolean;
+  classList: Iterable<string>;
+}): boolean {
+  if (el.matches?.("input[type='search']")) return true;
+  for (const c of el.classList) {
+    if (/select-selection-search-input$/.test(c)) return true;
+  }
+  return false;
+}
+
 export async function findFieldControl(
   scope: Locator,
   name: string,
@@ -241,7 +255,69 @@ export async function findFieldControl(
     // Ambiguous a11y names (wrapper + input, or form-item-row echo):
     // let the exact Form.Item root disambiguate.
     if (hit === "ambiguous") continue;
-    if (hit !== "miss") return hit;
+    if (hit === "miss") continue;
+    const search = await hit
+      .evaluate(isSelectSearchInputEl, undefined, { timeout: 800 })
+      .catch(() => false);
+    // antd/susar Select: getByLabel lands on empty type=search. Do not
+    // click/evaluate that node (layout animation → 30s actionability).
+    if (search) continue;
+    return hit;
+  }
+
+  const marked = await scope
+    .evaluate(
+      (root: { querySelectorAll: (s: string) => Iterable<MarkedEl> }, want: string) => {
+        const ATTR = "data-baa-field";
+        for (const el of root.querySelectorAll(`[${ATTR}]`)) {
+          el.removeAttribute(ATTR);
+        }
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(want);
+        const vis = (el: MarkedEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isItemRoot = (el: MarkedEl) => {
+          for (const c of el.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        const isShell = (el: MarkedEl) => {
+          for (const c of el.classList) {
+            if (/(^|-)select$/.test(c) || /(^|-)picker$/.test(c)) return true;
+          }
+          return false;
+        };
+        for (const item of [...root.querySelectorAll("*")].filter(isItemRoot)) {
+          if (!vis(item)) continue;
+          let label = "";
+          for (const n of item.querySelectorAll("label, [class$='-form-item-label']")) {
+            label += n.textContent || "";
+          }
+          if (norm(label) !== wantN) continue;
+          const shell = [...item.querySelectorAll("*")].find(isShell);
+          const input = item.querySelector("input:not([type='hidden']), textarea");
+          const target = shell || input || item;
+          if (!target) continue;
+          target.setAttribute(ATTR, "1");
+          return true;
+        }
+        return false;
+      },
+      name,
+      { timeout: 2_000 },
+    )
+    .catch(() => false);
+  if (marked) {
+    const hit = scope.locator("[data-baa-field='1']");
+    if ((await hit.count().catch(() => 0)) === 1) return hit;
   }
 
   const items = scope.locator(FORM_ITEM_SEL);
@@ -263,6 +339,16 @@ export async function findFieldControl(
 
   throw new Error(`assertDom 未找到字段「${name}」的控件`);
 }
+
+type MarkedEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (s: string) => Iterable<MarkedEl>;
+  querySelector: (s: string) => MarkedEl | null;
+  setAttribute: (k: string, v: string) => void;
+  removeAttribute: (k: string) => void;
+};
 
 function normValue(text: string): string {
   return text.replace(/\s+/g, " ").trim();

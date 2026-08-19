@@ -44,6 +44,8 @@ export {
 export {
   inferFieldNameFromContext,
   normalizeLabelText,
+  formatAssertDomPlain,
+  parseDomAssertAct,
   parseEncodedDomField,
   parseFieldStateAssert,
   previewFormStep,
@@ -56,6 +58,11 @@ export {
 } from "./field-state.js";
 export { parseDropdownAct, type DropdownAct } from "./dropdown-act.js";
 export { parseCheckboxAct, type CheckboxAct } from "./checkbox-act.js";
+export {
+  parseDateAct,
+  parseDateRangeAct,
+  type DateAct,
+} from "./date-act.js";
 export {
   OnCaseFailSchema,
   SuiteStatusSchema,

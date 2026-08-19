@@ -9,6 +9,7 @@ import type {
   SettingsRepo,
   SuiteRepo,
 } from "@baa/ports";
+import { STAGE_DEFAULT } from "@baa/ports";
 import type { BrowserTools, UiTools } from "@baa/tools";
 import { DomainError } from "./errors.js";
 import {
@@ -214,7 +215,7 @@ describe("ui_exec_policy settings", () => {
     const pub = await svc.getSettingsPublic();
     expect(pub.ui_exec_policy_set).toBe(false);
     expect(pub.ui_exec_policy_stored).toBe("");
-    expect(pub.ui_exec_policy).toBe("midscene_only");
+    expect(pub.ui_exec_policy).toBe(STAGE_DEFAULT);
   });
 
   it("PUT playwright_first stores and reports the explicit policy", async () => {
@@ -232,7 +233,7 @@ describe("ui_exec_policy settings", () => {
     expect(await settings.get("ui_exec_policy")).toBe("");
     expect(pub.ui_exec_policy_set).toBe(false);
     expect(pub.ui_exec_policy_stored).toBe("");
-    expect(pub.ui_exec_policy).toBe("midscene_only");
+    expect(pub.ui_exec_policy).toBe(STAGE_DEFAULT);
   });
 
   it("PUT clear_ui_exec_policy unsets a stored policy", async () => {
@@ -241,7 +242,7 @@ describe("ui_exec_policy settings", () => {
     const pub = await svc.updateSettings({ clear_ui_exec_policy: true });
     expect(await settings.get("ui_exec_policy")).toBe("");
     expect(pub.ui_exec_policy_set).toBe(false);
-    expect(pub.ui_exec_policy).toBe("midscene_only");
+    expect(pub.ui_exec_policy).toBe(STAGE_DEFAULT);
   });
 
   it("hasAny is true when only ui_exec_policy or only clear is sent", async () => {

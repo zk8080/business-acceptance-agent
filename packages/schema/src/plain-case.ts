@@ -2,6 +2,7 @@ import { stringify as stringifyYaml } from "yaml";
 import type { CaseStep, CaseYaml } from "./case.js";
 import { CaseYamlSchema } from "./case.js";
 import {
+  formatAssertDomPlain,
   promoteFieldStateAsserts,
   promoteQuotedClicks,
 } from "./field-state.js";
@@ -492,16 +493,14 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
         ? hideMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
         : [];
       const fieldName = fieldMatch?.[1]?.trim();
-      const field =
-        fieldName &&
-        (valueMatch?.[1] || /应禁用/.test(expected) || /应只读/.test(expected))
-          ? {
-              name: fieldName,
-              ...(valueMatch?.[1] ? { value: valueMatch[1].trim() } : {}),
-              ...(/应禁用/.test(expected) ? { disabled: true } : {}),
-              ...(/应只读/.test(expected) ? { readonly: true } : {}),
-            }
-          : undefined;
+      const field = fieldName
+        ? {
+            name: fieldName,
+            ...(valueMatch?.[1] ? { value: valueMatch[1].trim() } : {}),
+            ...(/应禁用/.test(expected) ? { disabled: true } : {}),
+            ...(/应只读/.test(expected) ? { readonly: true } : {}),
+          }
+        : undefined;
       if (mustShow.length || mustHide.length || field) {
         steps.push({
           assertDom: {
@@ -592,24 +591,12 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
     }
     if ("assertDom" in step) {
       flushActOnly();
-      const show = (step.assertDom.mustShow ?? []).join("、");
-      const hide = (step.assertDom.mustHide ?? []).join("、");
-      const field = step.assertDom.fields?.[0];
-      const scope = step.assertDom.scope ?? "弹窗";
-      const actionParts = [`DOM断言 scope=${scope}`];
-      if (field?.name) actionParts.push(`field=${field.name}`);
-      const expectedParts = [
-        show ? `应显示：${show}` : "",
-        hide ? `应隐藏：${hide}` : "",
-        field?.value ? `应取值：${field.value}` : "",
-        field?.disabled ? "应禁用" : "",
-        field?.readonly ? "应只读" : "",
-      ].filter(Boolean);
+      const plain = formatAssertDomPlain(step.assertDom);
       steps.push({
         key: newKey(),
         kind: "step",
-        action: actionParts.join(" "),
-        expected: expectedParts.join("；"),
+        action: plain.action,
+        expected: plain.expected,
       });
       continue;
     }

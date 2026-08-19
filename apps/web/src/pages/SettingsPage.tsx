@@ -46,7 +46,7 @@ export function SettingsPage() {
     useState<UiExecPolicySelect>("follow_default");
   const [effectiveExecPolicy, setEffectiveExecPolicy] = useState<
     "playwright_first" | "midscene_only"
-  >("midscene_only");
+  >("playwright_first");
   const [appDisplayName, setAppDisplayName] = useState("业务验收");
 
   const [generatorBaseUrl, setGeneratorBaseUrl] = useState(
@@ -484,7 +484,7 @@ export function SettingsPage() {
                       : "跟随产品默认（当前：全部 Midscene）"}
                   </option>
                   <option value="playwright_first">
-                    滚动步骤优先 Playwright（实验）
+                    滚动步骤优先 Playwright
                   </option>
                   <option value="midscene_only">
                     全部走 Midscene（锁定旧路径）

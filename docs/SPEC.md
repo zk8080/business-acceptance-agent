@@ -361,7 +361,7 @@ baa run ...   → HTTP 调用 daemon（不直连 CDP）
 
 - 生成模型与 Midscene 视觉模型 **分离**。  
 - `ui_driver_mode` 默认 `midscene`；`noop` 仅调试，不可用于验收。  
-- `ui_exec_policy` 未设置时跟随阶段默认（当前全部 Midscene）；禁止 seed；与 `ui_driver_mode` 正交。 env 兜底 `BAA_UI_EXEC_POLICY`。  
+- `ui_exec_policy` 未设置时跟随阶段默认（当前 `playwright_first`）；禁止 seed；与 `ui_driver_mode` 正交。 env 兜底 `BAA_UI_EXEC_POLICY`。锁回旧路径：设置里选「全部走 Midscene」。  
 - Jira：后置；`baseUrl` + 凭证 env（与 mcp-atlassian 约定可对齐）。  
 
 ### 7.2 安全

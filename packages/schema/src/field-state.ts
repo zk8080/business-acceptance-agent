@@ -1,6 +1,7 @@
 import type { CaseStep, CaseYaml } from "./case.js";
 import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
 import { parseCheckboxAct } from "./checkbox-act.js";
+import { parseDateAct } from "./date-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
@@ -120,6 +121,79 @@ function encodeDomFieldExpected(field: FieldStateAssert): string {
   if (field.disabled) parts.push("应禁用");
   if (field.readonly) parts.push("应只读");
   return parts.join("；");
+}
+
+/** Author-facing 大白话 for an assertDom step. Never show `DOM断言 scope=`. */
+export function formatAssertDomPlain(assertDom: {
+  mustShow?: string[];
+  mustHide?: string[];
+  fields?: Array<{
+    name: string;
+    value?: string;
+    disabled?: boolean;
+    readonly?: boolean;
+  }>;
+}): { action: string; expected: string } {
+  const show = (assertDom.mustShow ?? []).map((s) => s.trim()).filter(Boolean);
+  const hide = (assertDom.mustHide ?? []).map((s) => s.trim()).filter(Boolean);
+  const fields = assertDom.fields ?? [];
+  const field = fields[0];
+  const onlyThis =
+    fields.length === 1 &&
+    Boolean(field?.name) &&
+    hide.length === 0 &&
+    (show.length === 0 ||
+      (show.length === 1 &&
+        normalizeLabelText(show[0]!) === normalizeLabelText(field!.name)));
+
+  if (onlyThis && field) {
+    const plain = formatFieldStatePlain(field);
+    if (plain) return { action: "", expected: plain };
+  }
+
+  const parts: string[] = [];
+  if (show.length) parts.push(`应显示：${show.join("、")}`);
+  if (hide.length) parts.push(`应隐藏：${hide.join("、")}`);
+  for (const f of fields) {
+    const plain = formatFieldStatePlain(f);
+    if (plain) parts.push(plain);
+  }
+  return { action: "", expected: parts.join("；") };
+}
+
+function formatFieldStatePlain(field: {
+  name: string;
+  value?: string;
+  disabled?: boolean;
+  readonly?: boolean;
+}): string | null {
+  const name = field.name.trim();
+  if (!name) return null;
+  const locked = field.disabled ? "不可改" : field.readonly ? "只读" : "";
+  if (field.value && locked) return `「${name}」为「${field.value}」且${locked}`;
+  if (field.value) return `「${name}」为「${field.value}」`;
+  if (locked) return `「${name}」${locked}`;
+  return null;
+}
+
+/**
+ * Leftover `act: DOM断言 scope=生成任务 field=生成任务的中心名称`.
+ * Preview already paints these green; execute must run assertDom, not aiAct.
+ */
+export function parseDomAssertAct(text: string): {
+  scope?: string;
+  fields?: FieldStateAssert[];
+} | null {
+  const t = text.trim();
+  if (!/^DOM断言/i.test(t) && !/^assertdom/i.test(t)) return null;
+  const scope = t.match(/scope\s*=\s*([^\s；;]+)/i)?.[1]?.trim();
+  const fieldRaw = t.match(/field\s*=\s*([^\s；;]+)/i)?.[1]?.trim();
+  const name = fieldRaw ? normalizeLabelText(fieldRaw) : "";
+  if (!scope && !name) return { fields: [] };
+  return {
+    ...(scope ? { scope } : {}),
+    ...(name ? { fields: [{ name }] } : {}),
+  };
 }
 
 export function parseEncodedDomField(step: CaseFormStep): FieldStateAssert | null {
@@ -247,7 +321,7 @@ export function previewFormStep(
   step: CaseFormStep,
   opts?: { policy?: "playwright_first" | "midscene_only" },
 ): StepPreview {
-  const policy = opts?.policy ?? "midscene_only";
+  const policy = opts?.policy ?? "playwright_first";
   const pf = policy === "playwright_first";
 
   if (step.kind === "scroll") {
@@ -325,6 +399,16 @@ export function previewFormStep(
       backend: "playwright",
       label: "将走 Playwright",
       hint: "引号可见/消失或 URL 句走 DOM。",
+    };
+  }
+
+  if (parseDateAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "单日或区间日期点日历格，不打视觉模型。"
+        : "打开 Playwright-first 后，日期走日历格。",
     };
   }
 

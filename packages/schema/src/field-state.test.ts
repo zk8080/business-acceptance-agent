@@ -3,6 +3,7 @@ import {
   formatAssertDomPlain,
   inferFieldNameFromContext,
   parseDomAssertAct,
+  parseFieldErrorAsserts,
   parseFieldStateAssert,
   previewFormStep,
   promoteCaseYamlSteps,
@@ -40,6 +41,30 @@ describe("parseFieldStateAssert", () => {
       parseFieldStateAssert(
         "生成任务的中心字段已有选中值；「生成任务的中心名称」有自动带出的名称且只读",
       ),
+    ).toBeNull();
+  });
+});
+
+describe("parseFieldErrorAsserts", () => {
+  it("parses 下方提示必填 for one or more quoted fields", () => {
+    expect(parseFieldErrorAsserts("「项目」下方提示必填")).toEqual([
+      { name: "项目", error: true },
+    ]);
+    expect(
+      parseFieldErrorAsserts(
+        "「项目」、「个例任务分发时间」、「生成任务的中心」、「汇总文件要求」下方提示必填",
+      ),
+    ).toEqual([
+      { name: "项目", error: true },
+      { name: "个例任务分发时间", error: true },
+      { name: "生成任务的中心", error: true },
+      { name: "汇总文件要求", error: true },
+    ]);
+  });
+
+  it("does not swallow 然后点击保存", () => {
+    expect(
+      parseFieldErrorAsserts("类型选「按项目」，所有字段留空，然后点击「保存」"),
     ).toBeNull();
   });
 });
@@ -204,6 +229,45 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     expect(form.steps[0]?.expected).not.toMatch(/DOM断言|scope=/);
   });
 
+  it("renders several required errors as 校验失败", () => {
+    expect(
+      formatAssertDomPlain({
+        fields: [
+          { name: "项目", error: true },
+          { name: "生成任务的中心", error: true },
+        ],
+      }),
+    ).toEqual({
+      action: "",
+      expected: "「项目」、「生成任务的中心」校验失败",
+    });
+  });
+
+  it("promotes 下方提示必填 into assertDom fields.error", () => {
+    const yaml = promoteCaseYamlSteps({
+      id: "t",
+      name: "t",
+      preconditions: ["session.ready"],
+      steps: [
+        { act: "点击「保存」" },
+        {
+          assert:
+            "「项目」、「个例任务分发时间」、「生成任务的中心」、「汇总文件要求」下方提示必填",
+        },
+      ],
+    });
+    expect(yaml.steps[1]).toEqual({
+      assertDom: {
+        fields: [
+          { name: "项目", error: true },
+          { name: "个例任务分发时间", error: true },
+          { name: "生成任务的中心", error: true },
+          { name: "汇总文件要求", error: true },
+        ],
+      },
+    });
+  });
+
   it("form save compiles leftover act DOM断言 field-only into assertDom", () => {
     const yaml = formToCaseYaml(
       emptyCaseForm({
@@ -287,6 +351,17 @@ describe("previewFormStep", () => {
     expect(previewFormStep(step, { policy: "playwright_first" }).backend).toBe(
       "playwright",
     );
+  });
+
+  it("marks 下方提示必填 as PW", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected: "「项目」、「汇总文件要求」下方提示必填",
+      }).backend,
+    ).toBe("playwright");
   });
 
   it("marks leftover act DOM断言 as PW", () => {

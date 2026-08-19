@@ -460,6 +460,75 @@ async function controlIsReadonly(control: Locator): Promise<boolean> {
     .catch(() => false);
 }
 
+type ErrorWalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (s: string) => Iterable<ErrorWalkEl>;
+};
+
+async function readFieldHasError(
+  scope: Locator,
+  name: string,
+): Promise<boolean | "miss"> {
+  const found = await scope
+    .evaluate(
+      (root: ErrorWalkEl, want: string) => {
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(want);
+        const vis = (el: ErrorWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isItemRoot = (el: ErrorWalkEl) => {
+          for (const c of el.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        const tokenError = (el: ErrorWalkEl) => {
+          for (const c of el.classList) {
+            if (/(^|-)form-item-has-error$/.test(c)) return true;
+            if (/(^|-)has-error$/.test(c)) return true;
+            if (/(^|-)form-item-explain-error$/.test(c)) return true;
+          }
+          return false;
+        };
+        for (const item of [...root.querySelectorAll("*")].filter(isItemRoot)) {
+          if (!vis(item)) continue;
+          let label = "";
+          for (const n of item.querySelectorAll("*")) {
+            for (const c of n.classList) {
+              if (/(^|-)form-item-label$/.test(c)) label += n.textContent || "";
+            }
+          }
+          if (!label) {
+            for (const n of item.querySelectorAll("label")) {
+              label += n.textContent || "";
+            }
+          }
+          if (norm(label) !== wantN) continue;
+          if (tokenError(item)) return true;
+          for (const n of item.querySelectorAll("*")) {
+            if (tokenError(n)) return true;
+          }
+          return false;
+        }
+        return null;
+      },
+      name,
+      { timeout: 2_000 },
+    )
+    .catch(() => null);
+  if (found === null) return "miss";
+  return found;
+}
+
 async function assertDomFields(
   scope: Locator,
   fields: AssertDomField[],
@@ -469,6 +538,24 @@ async function assertDomFields(
     const name = field.name.trim();
     if (!name) continue;
     try {
+      if (field.error !== undefined) {
+        const hasError = await readFieldHasError(scope, name);
+        if (hasError === "miss") {
+          errors.push(`assertDom 未找到字段「${name}」的表单项`);
+          continue;
+        }
+        if (field.error && !hasError) {
+          errors.push(
+            `「${name}」应为校验失败（*-form-item-has-error / *-form-item-explain-error），实际无错误 class`,
+          );
+        }
+        if (field.error === false && hasError) {
+          errors.push(`「${name}」不应有校验错误 class`);
+        }
+      }
+      const needsControl =
+        field.value != null || field.disabled || (field.readonly && !field.disabled);
+      if (!needsControl) continue;
       const control = await findFieldControl(scope, name);
       if (field.value != null) {
         const got = await readControlValue(control);

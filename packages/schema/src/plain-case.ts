@@ -3,6 +3,7 @@ import type { CaseStep, CaseYaml } from "./case.js";
 import { CaseYamlSchema } from "./case.js";
 import {
   formatAssertDomPlain,
+  parseFieldErrorAsserts,
   promoteFieldStateAsserts,
   promoteQuotedClicks,
 } from "./field-state.js";
@@ -479,6 +480,12 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
 
     const action = row.action.trim();
     const expected = row.expected.trim();
+    const errorFields = parseFieldErrorAsserts(expected);
+    if (errorFields?.length && !/^DOM断言/i.test(action)) {
+      if (action) steps.push({ act: action });
+      steps.push({ assertDom: { fields: errorFields } });
+      continue;
+    }
     // Round-trip assertDom encoded as form step
     if (/^DOM断言/i.test(action) || action.toLowerCase().startsWith("assertdom")) {
       const scopeMatch = action.match(/scope\s*=\s*([^\s；;]+)/i);
@@ -499,6 +506,11 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
             ...(valueMatch?.[1] ? { value: valueMatch[1].trim() } : {}),
             ...(/应禁用/.test(expected) ? { disabled: true } : {}),
             ...(/应只读/.test(expected) ? { readonly: true } : {}),
+            ...(/应无报错/.test(expected)
+              ? { error: false as const }
+              : /应报错/.test(expected)
+                ? { error: true as const }
+                : {}),
           }
         : undefined;
       if (mustShow.length || mustHide.length || field) {

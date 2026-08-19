@@ -12,6 +12,11 @@ export interface AssertDomField {
   value?: string;
   disabled?: boolean;
   readonly?: boolean;
+  /**
+   * Form.Item validation state. true/false = has / does not have
+   * `*-form-item-has-error` or `*-form-item-explain-error`. Copy is ignored.
+   */
+  error?: boolean;
 }
 
 /** DOM form-label visibility and field state (viewport-independent). */

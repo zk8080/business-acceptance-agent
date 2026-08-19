@@ -93,4 +93,24 @@ steps:
       disabled: true,
     });
   });
+
+  it("parses assertDom fields.error", () => {
+    const result = parseCaseYaml(`
+id: with-dom-error
+name: 必填红框
+steps:
+  - assertDom:
+      scope: 生成任务
+      fields:
+        - name: 项目
+          error: true
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const step = result.data.steps[0];
+    expect(step && "assertDom" in step && step.assertDom.fields?.[0]).toEqual({
+      name: "项目",
+      error: true,
+    });
+  });
 });

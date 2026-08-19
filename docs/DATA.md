@@ -30,6 +30,7 @@ $DATA_DIR/                          # 可配置，如 ~/.baa 或项目 data/
       evidence/step-xxx.png
       midscene/...                  # 视觉报告目录
   exports/                          # 可选：用户主动导出的 YAML 包（非运行时真相）
+  cases/*.yaml                      # 交换副本（可进 git）；运行真相仍是 SQLite
 ```
 
 `run_id`、路径组件使用稳定 id（见下），避免标题中文/空格进路径。

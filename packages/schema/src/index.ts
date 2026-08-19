@@ -48,6 +48,7 @@ export {
   parseDomAssertAct,
   parseEncodedDomField,
   parseFieldStateAssert,
+  parseFieldErrorAsserts,
   previewFormStep,
   promoteCaseYamlSteps,
   promoteFieldStateAsserts,

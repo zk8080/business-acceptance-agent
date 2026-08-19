@@ -1836,6 +1836,65 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "assertDom fields.error reads form-item-explain even when scrolled out",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="生成任务"
+             style="height:80px;overflow:auto">
+             <div class="susar-form-item susar-form-item-has-error">
+               <div class="susar-form-item-label"><label>项目</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-select"><div class="susar-select-selector">请选择</div></div>
+                 <div class="susar-form-item-explain susar-form-item-explain-error" role="alert">请选择项目</div>
+               </div>
+             </div>
+             <div class="susar-form-item" style="margin-top:200px">
+               <div class="susar-form-item-label"><label>类型</label></div>
+               <div class="susar-form-item-control">
+                 <input class="susar-input" value="按项目生成中心任务" />
+               </div>
+             </div>
+             <div class="susar-form-item susar-form-item-has-error" style="margin-top:200px">
+               <div class="susar-form-item-label"><label>汇总文件要求</label></div>
+               <div class="susar-form-item-control">
+                 <label class="susar-checkbox-wrapper">邮件</label>
+                 <div class="susar-form-item-explain susar-form-item-explain-error">必填</div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await ui.assertDom({
+              scope: "生成任务",
+              fields: [
+                { name: "项目", error: true },
+                { name: "汇总文件要求", error: true },
+                { name: "类型", error: false },
+              ],
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toMatchObject({
+              backend: "playwright",
+              modelCalls: 0,
+            });
+            await expect(
+              ui.assertDom({
+                fields: [{ name: "类型", error: true }],
+              }),
+            ).rejects.toThrow(/类型.*校验失败/);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "act DOM断言 leftover runs assertDom not aiAct",
       async () => {
         await withHtml(

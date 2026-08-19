@@ -31,6 +31,8 @@ export const AssertDomFieldSchema = z.object({
   value: z.string().min(1).optional(),
   disabled: z.boolean().optional(),
   readonly: z.boolean().optional(),
+  /** true/false — `*-form-item-has-error` / `*-form-item-explain-error` only; not copy. */
+  error: z.boolean().optional(),
 });
 
 const AssertDomStepSchema = z.object({

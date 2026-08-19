@@ -46,16 +46,23 @@
 | Assets 每步绿/灰预览（将走 PW / VL） | `previewFormStep` + `AssetsPage` |
 | Assets 选中步骤卡片后在下方插入 | `AssetsPage`「在下方新增」菜单；顶栏 +步骤/+滚动插到选中卡后 |
 | 运行中暂停/继续 | `run-control.ts`；步骤之间停车，不改 job 状态；工作台暂停/继续 |
-| `assertDom.fields`：`name` / `value` / `disabled` / `readonly`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**（class token 以 `-form-item` 结尾）。**不要**用 `[class*='form-item']`：会把 `*-form-item-row` / `-label` / `-control` / `-control-input` 当成多个字段（步骤 23「生成任务类型」匹配到多个控件）。Select 读 `*-select-selection-item`（或 title），不要读内部空 search input |
+| `assertDom.fields`：`name` / `value` / `disabled` / `readonly` / `error`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**。`error: true` **只认 class**：`*-form-item-has-error` / `*-form-item-explain-error`，不比对「必填」文案；折行外也能判 |
 | 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。先把已开着的 `*-select-dropdown` 设 `pointer-events:none`，再 Playwright `click({ force: true })` 目标 `*-select-selector`（antd 认 mousedown）。不要 `HTMLElement.click()`；不要**不静音**就坐标 click（会点穿仍开着的「类型」列表）。开一次、先点唯一项；**点不到且面板已开** 再往 search `fill`。已选跳过（「219606」=「219606 项目A」）；点完若下拉还开着则再点选择器收起，**不用 Esc**。找不到/重名抛错，不回退 `aiAct`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
 | Checkbox 组：`勾选「邮件」` / `在「汇总文件要求」中勾选「邮件」和「递交信」` | `parseCheckboxAct` + `tryCheckboxCheck`。先找 **`label.susar-checkbox-wrapper`**（其次 `ant-` / `label[class$=-checkbox-wrapper]`），不要用宽泛的 `[class*='-checkbox-wrapper']`。多项必须写出每个选项名 |
 | 日期：单日 `将「报告日期」填 2026-07-01`（也认 `填写` / `选择` / `改为`）；区间 `将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10` | `parseDateAct` + `tryDateFill` / `tryDateRangeFill`。**readonly** `susar-picker`（1 个 input）或 `susar-picker-range`（开始/结束 2 个）。点日历 **`*-picker-cell-in-view[title=YYYY-MM-DD]`**，按面板内可见格子翻月/年。单日句遇到 Range（2 input）当 miss，不猜开始。`选择为` 仍是下拉。找不到或重名抛错，不回退 `aiAct`。不用 Esc/Enter。**未做：** TimePicker / 日期时间 / 周月选择器 |
 
-### 本机两条用例（SQLite）
+### 本机用例（SQLite）
 
-- `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang`：**两条保存主路径**（按项目 / 按化合物 → 差异字段 → 保存，`「保存」消失`）。导出副本 `data/cases/sheng-cheng-ren-wu-ru-kou-yu-dan-kuang.yaml`。
-- 已删：空保存「全部必填变红」、日期先后/去空格、反复切类型、改选项目。原因：弹窗有滚动条，**一张视觉截图看不到折行外的红框和「必填」**（步骤 26 假失败）。这类校验以后若要补，用 `assertDom` 认 `form-item-explain` / 错误 class，不要 `aiAssert` 整页。
-- `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` 短滚动门禁。
+生成任务已拆成三条（原合并用例 `sheng-cheng-ren-wu-ru-kou-yu-dan-kuang` **已归档**）：
+
+| slug | 名称 | 覆盖 |
+|------|------|------|
+| `sheng-cheng-ren-wu-bi-tian` | 生成任务 · 空保存必填校验 | 按项目类型下空保存，`fields.error: true` 认错误 class；点「取消」关掉弹窗 |
+| `sheng-cheng-ren-wu-an-xiang-mu` | 生成任务 · 按项目生成中心任务 | 项目 `219606` / 中心 `271183` / 角色 `主要研究者` → 保存消失 |
+| `sheng-cheng-ren-wu-an-hua-he-wu` | 生成任务 · 按化合物生成中心任务 | 化合物 `A1`+`A10` / 项目 `212358` / 中心 `258083` → 保存消失 |
+| `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` | 生成任务弹窗滚动直到底部字段可见 | 短滚动门禁 |
+
+导出副本在 `data/cases/*.yaml`（进 git；**SQLite 仍是运行真相**）。空保存不比对「必填」文案。已删仍有效：日期先后、去空格、反复切类型（那些还是视觉/用例噪音）。
 - 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`；区间日期 `2026-07-01`～`2026-07-10`。
 - **RangePicker 本机已跑通**（`个例任务分发时间`，run `01M0C0CW9NKP46BHHQ98KWCXEY`，`date-range` `modelCalls=0`）。
 - **单日 DatePicker：不要往本用例加。** 生成任务弹窗没有单日字段；硬写 `将「报告日期」填 …` 会找不到并抛错。代码 + fixture 已覆盖（`tryDateFill`、miss 不回退 VL）。本机验收单日要另开**短用例**，且必须点到业务里真的是一个 `susar-picker` 的表单项（列表上的「首次报告日期 / Day0 / 研究者获知日期」多半是列，不是可填控件）。还不知道字段就先别开。
@@ -66,7 +73,7 @@
 - 步骤 4 `assertDom`「类型」应为「按项目生成中心任务」、实际「(空)」：控件是 **susar-select**，展示文案在 `selection-item`，`getByLabel` 落到空的 `type=search` input。已修（`readControlValue` 爬 Select 根）。
 - 步骤 23 `assertDom`「生成任务类型」匹配到多个控件：antd 同时有 `susar-form-item` 和 `susar-form-item-row`，旧选择器 `[class*='form-item']` 双边命中。已改为只认 form-item **根**。该字段是只读 **susar-input**（默认「汇总分发」），和「类型」不是同一个字段。
 - 步骤 25 `点击「保存」` 报 `Replanned 40 times`：用例本意是**单击**触发必填红框（下一步才 assert），不是保存成功。PW 没点到按钮（antd 两字文案常为「保 存」；且当时 miss 会回退 `aiAct`），Midscene 把「点击保存」理解成任务完成条件，校验失败就反复 Tap。已改：弹窗 footer 优先 + 忽略中间空格；**精确引号点击不再回退 aiAct**。
-- 步骤 26 视觉断言「项目、分发时间、中心、汇总文件要求都变红且下方提示必填」失败：滚动条把上半截字段滚出视口，截图里只剩红星号。这是**用例写法问题**，不是产品没校验。本用例已收成两条保存主路径，不再用整页视觉做必填矩阵。
+- 步骤 26 视觉断言「项目、分发时间、中心、汇总文件要求都变红且下方提示必填」失败：滚动条把上半截字段滚出视口，截图里只剩红星号。这是**用例写法问题**，不是产品没校验。必填已拆成独立用例 `sheng-cheng-ren-wu-bi-tian`，用 `fields.error: true` 认错误 class，不再整页视觉。
 - 第一次保存成功后第二次点「生成任务」找不到：弹窗标题也叫「生成任务」，关闭动画时 click 还锁在 dialog 里，点到标题而不是工具栏。不要傻 sleep。`「保存」消失` 会等到 mask/dialog 卸掉；弹窗里没有该按钮则回退到页面。用例在两条路径之间加了 `「生成任务」可见`。
 - 类型下拉打开后一律往隐藏 `input[type=search]` 填选项名：非筛选 Select 列表被搅空。已改成**先点唯一项，点不到再筛选**。
 - 选完下拉按 Esc 收起：单选列表已关，Esc 落到 susar/antd Modal，整窗关掉。已改成**不用 Esc**，还开着就再点选择器。Enter 也不用（会确认高亮或触发表单保存）。
@@ -92,7 +99,7 @@
 1. `packages/schema/src/dropdown-act.ts`：解析 `将「化合物」选择为「甲」和「乙」` / `在弹窗中操作「化合物」选择框：选择「甲」、「乙」`。**继续 veto**：`第一个可见` `至少两` `任意一个` `筛选后选择`（无精确名）。
 2. `tryDropdownSelect(page, field, options: string[])`：静音已开下拉 → Playwright `click({ force: true })` 打开（antd 认 mousedown）；先点唯一 option（最新面板优先）；点不到且面板已开再 `fill` search（虚拟列表）；已选则跳过；还开着再点选择器收起，**不用 Esc/Enter**。不要 `HTMLElement.click()`，不要不静音就坐标 click。选择器：`role=option` / `*-select-item`，前缀 **`susar-`**。`hasText` 用整段正则，避免 `A1` 命中 `A10`。文案可以是 `219606 项目A`。
 3. `previewFormStep`：精确多选 = 将走 Playwright；「第一个可见」仍灰。
-4. 用例：化合物 `A1`/`A10`，项目/中心/角色已写精确名（SQLite；导出 YAML 可能落后）。
+4. 用例：化合物 `A1`/`A10`，项目/中心/角色已写精确名。生成任务拆成必填 / 按项目 / 按化合物 三条；YAML 在 `data/cases/`。
 5. 单测：两个 option 都点上、`modelCalls=0`；miss 不回退 `aiAct`；「第一个可见」`parseDropdownAct === null`；选完弹窗还在；mousedown 才打开 + 虚拟列表筛选；面板没开不往 search 填；类型选项盖住项目选择器时不得改类型。日期：Range / 单日点格 `modelCalls=0`，miss 不回退 VL。
 6. 精确下拉失败不回退 `aiAct`（与勾选/精确点击相同）。**单选精确选项同样不再回退。**
 
@@ -106,8 +113,8 @@
 | 2 | **PR2.1** 翻 `STAGE_DEFAULT=playwright_first`（门禁：上一条绿步 0 VL） | **已做** |
 | 3 | 日期控件 Playwright | **已做** RangePicker 本机跑通；单日 DatePicker 代码+fixture 已补。**不新开生成任务用例**；单日本机验收等有真实单日字段再写短用例 |
 | 4 | 编写期把口语收成规范句（保存时 `选择中心编号271183` → `选择为「271183」`） | **未做** |
-| 5 | 必填红框用 `assertDom` 认 `form-item-explain`（若要加回空保存用例） | **未做** |
-| 6 | `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库 | **未做** |
+| 5 | 必填红框用 `assertDom` 认 `form-item-explain`（若要加回空保存用例） | **已做**。`fields.error: true/false` 只认错误 class，不比对文案。独立用例 `sheng-cheng-ren-wu-bi-tian` |
+| 6 | `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库 | YAML 已进 `data/cases/*.yaml`（sqlite 仍 ignore）。**开 PR / 补进文档栈未做** |
 
 ### 新会话最小上下文
 
@@ -118,9 +125,9 @@
 文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
 前缀：susar- 不是 ant-
 开关：STAGE_DEFAULT=playwright_first（不 seed；锁回旧路径选 midscene_only）
-已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停；PR2.1 默认；AGENTS.md 入库
-待做：编写期收口语句；YAML 导出 / 开 PR。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务
-入口：dropdown-act.ts + date-act.ts + tryDropdownSelect（静音残留下拉 + force click）/ tryDateFill / tryDateRangeFill
+已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停；PR2.1 默认；AGENTS.md 入库；必填红框只认错误 class；生成任务拆成必填/按项目/按化合物
+待做：编写期收口语句；开 PR / 补进文档栈。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务
+入口：dropdown-act.ts + date-act.ts + tryDropdownSelect（静音残留下拉 + force click）/ tryDateFill / tryDateRangeFill；必填红框 `fields.error: true`（只认 class）
 ```
 
 ---

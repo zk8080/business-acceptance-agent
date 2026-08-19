@@ -48,6 +48,7 @@
 | 下拉还开着就再点选择器收起 | Esc（关掉 susar/antd Modal）；Enter（确认高亮或触发表单保存） |
 | form-item 只认 class token **以 `-form-item` 结尾的根** | `[class*='form-item']`（会命中 `-row` / `-label` / `-control`） |
 | Select 读 `*-select-selection-item`（或 title） | 读内部空 `type=search`（`assertDom` 会变成「(空)」） |
+| 必填红框只认 `*-form-item-has-error` / `*-form-item-explain-error`（`fields.error: true`） | 比对「必填 / 请选择」文案；整页 `aiAssert`「都变红」 |
 | checkbox 先找 `label.susar-checkbox-wrapper` | `[class*='-checkbox-wrapper']` |
 | 读 label / option 用 `evaluate()` | `innerText()`（布局动画时默认等稳定 30s × N） |
 | 滚动只改已解析容器的 `scrollTop` / `scrollLeft` | 裸 `scrollIntoViewIfNeeded`（会带动整页） |
@@ -66,7 +67,7 @@
 |------|------|
 | 句式能不能走 PW | `packages/schema`：`dropdown-act.ts` / `checkbox-act.ts` / `date-act.ts` / `field-state.ts` / `plain-case.ts` |
 | 点击 / 筛选 / 收起 / 滚动 / 日期点格 | `packages/drivers/src/ui/locators.ts` |
-| 字段断言、label、可见性 | `packages/drivers/src/ui/dom-assert.ts` |
+| 字段断言、label、可见性、必填红框 class | `packages/drivers/src/ui/dom-assert.ts` |
 | 步路由（PW → 抛错或 VL） | `packages/drivers/src/ui/midscene-ui-driver.ts` |
 | 绿/灰预览（将走 PW / VL） | `previewFormStep`（`field-state.ts`）+ `apps/web` `AssetsPage` |
 | policy 解析 | `packages/ports/src/exec-policy.ts`；注入在 `apps/daemon` `composition.resolveUi` |

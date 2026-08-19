@@ -5,6 +5,11 @@ import { parseDateAct } from "./date-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
+const QUOTE_ALL = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g;
+const FIELD_ERROR_HINT =
+  /变红|校验失败|报错|提示必填|下方提示|必填红框|form-item-explain|has-error/;
+const FIELD_ERROR_SKIP_NAME = /^(必填|请选择|请输入|不能为空)$/;
+const FIELD_ERROR_COMPOSE = /然后点击|接着点击|点击「/;
 const LOCKED = /只读|不可改|不可修改|不能改|不能修改|禁用|disabled|readonly/i;
 const ACT_CLICK =
   /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/;
@@ -24,6 +29,7 @@ export interface FieldStateAssert {
   value?: string;
   disabled?: boolean;
   readonly?: boolean;
+  error?: boolean;
 }
 
 export type StepPreviewBackend = "playwright" | "midscene";
@@ -44,11 +50,38 @@ export function normalizeLabelText(text: string): string {
     .trim();
 }
 
+/**
+ * 「项目」下方提示必填 / 「项目」、「中心」变红.
+ * Multiple quoted field names → one assertDom with several fields.
+ */
+export function parseFieldErrorAsserts(text: string): FieldStateAssert[] | null {
+  const t = text.trim();
+  if (!t || FIELD_ERROR_COMPOSE.test(t) || !FIELD_ERROR_HINT.test(t)) {
+    return null;
+  }
+  const names = [...t.matchAll(QUOTE_ALL)]
+    .map((m) => normalizeLabelText(m[1] ?? ""))
+    .filter((n) => n && !FIELD_ERROR_SKIP_NAME.test(n));
+  if (names.length === 0) return null;
+  const seen = new Set<string>();
+  const error = true;
+  const out: FieldStateAssert[] = [];
+  for (const name of names) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, error });
+  }
+  return out.length ? out : null;
+}
+
 /** Parse "「类型」为「汇总分发」且不可改" / "字段只读，默认「汇总分发」". name may be "". */
 export function parseFieldStateAssert(text: string): FieldStateAssert | null {
+  const errs = parseFieldErrorAsserts(text);
+  if (errs?.length === 1) return errs[0]!;
   const t = text.trim();
   if (!t) return null;
   // Side-clause 只读 (e.g. 已有选中值；名称自动带出且只读) is not a field-state assert.
+  // 变红 / 必填项 belong to parseFieldErrorAsserts (above).
   if (/已有选中|自动带出|变红|弹框不|校验不|必填项|标签形式/.test(t)) {
     return null;
   }
@@ -120,6 +153,8 @@ function encodeDomFieldExpected(field: FieldStateAssert): string {
   if (field.value) parts.push(`应取值：${field.value}`);
   if (field.disabled) parts.push("应禁用");
   if (field.readonly) parts.push("应只读");
+  if (field.error === false) parts.push("应无报错");
+  else if (field.error === true) parts.push("应报错");
   return parts.join("；");
 }
 
@@ -132,6 +167,7 @@ export function formatAssertDomPlain(assertDom: {
     value?: string;
     disabled?: boolean;
     readonly?: boolean;
+    error?: boolean;
   }>;
 }): { action: string; expected: string } {
   const show = (assertDom.mustShow ?? []).map((s) => s.trim()).filter(Boolean);
@@ -151,6 +187,11 @@ export function formatAssertDomPlain(assertDom: {
     if (plain) return { action: "", expected: plain };
   }
 
+  if (hide.length === 0 && fields.length > 1) {
+    const bundled = formatFieldErrorPlain(fields);
+    if (bundled) return { action: "", expected: bundled };
+  }
+
   const parts: string[] = [];
   if (show.length) parts.push(`应显示：${show.join("、")}`);
   if (hide.length) parts.push(`应隐藏：${hide.join("、")}`);
@@ -161,14 +202,27 @@ export function formatAssertDomPlain(assertDom: {
   return { action: "", expected: parts.join("；") };
 }
 
+function formatFieldErrorPlain(
+  fields: Array<{ name: string; error?: boolean }>,
+): string | null {
+  const errs = fields.filter((f) => f.name.trim() && f.error !== undefined);
+  if (!errs.length || errs.length !== fields.length) return null;
+  if (errs.some((f) => f.error === false)) return null;
+  const names = errs.map((f) => `「${f.name.trim()}」`).join("、");
+  return `${names}校验失败`;
+}
+
 function formatFieldStatePlain(field: {
   name: string;
   value?: string;
   disabled?: boolean;
   readonly?: boolean;
+  error?: boolean;
 }): string | null {
   const name = field.name.trim();
   if (!name) return null;
+  if (field.error === false) return `「${name}」无校验错误`;
+  if (field.error === true) return `「${name}」校验失败`;
   const locked = field.disabled ? "不可改" : field.readonly ? "只读" : "";
   if (field.value && locked) return `「${name}」为「${field.value}」且${locked}`;
   if (field.value) return `「${name}」为「${field.value}」`;
@@ -228,6 +282,23 @@ export function promoteFieldStateAsserts(
       continue;
     }
     const expected = (s.expected ?? "").trim();
+    const errorFields = parseFieldErrorAsserts(expected);
+    if (errorFields && errorFields.length > 1) {
+      if (s.action.trim()) {
+        next.push({ ...s, expected: "" });
+      }
+      const plain = formatAssertDomPlain({ fields: errorFields });
+      next.push({
+        key: newKey(),
+        kind: "step",
+        action: "",
+        expected: plain.expected,
+      });
+      warnings?.push(
+        `「${expected.slice(0, 24)}」已改写为 DOM 校验错误断言（不走视觉模型）`,
+      );
+      continue;
+    }
     let parsed = parseFieldStateAssert(expected);
     if (parsed && !parsed.name) {
       const prev = form.steps[i - 1];
@@ -282,6 +353,11 @@ export function promoteCaseYamlSteps(yaml: CaseYaml): CaseYaml {
     const step = yaml.steps[i]!;
     if (!("assert" in step)) {
       steps.push(step);
+      continue;
+    }
+    const errorFields = parseFieldErrorAsserts(step.assert);
+    if (errorFields?.length) {
+      steps.push({ assertDom: { fields: errorFields } });
       continue;
     }
     let parsed = parseFieldStateAssert(step.assert);
@@ -355,6 +431,17 @@ export function previewFormStep(
       backend: "playwright",
       label: "将走 Playwright",
       hint: "DOM 断言读页面结构，不看截图。",
+    };
+  }
+
+  const errorFields = parseFieldErrorAsserts(expected);
+  if (errorFields?.length) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "认 form-item-explain / 错误 class，不看截图。"
+        : "打开 Playwright-first 后，必填红框走 DOM。",
     };
   }
 

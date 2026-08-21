@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseDropdownAct } from "./dropdown-act.js";
 import {
   caseYamlToForm,
   emptyCaseForm,
@@ -26,6 +27,17 @@ const sample = `
   - 期望结果：左侧录音区显示暂无数据
 `;
 
+const mashedAgentPaste = `入口：导出管理列表 → 某行“新增导出任务”或任务中心里“编辑”，频率选循环发生
+步骤1: 步骤：开始时间选 08-20 10:00:00，结束时间直接选一样的 08-20 10:00:00，保存，期望结果：能保存成功，不报错步骤2: 步骤：结束时间先选个大的（如 08-21 10:00:00），再重新打开结束时间面板改回 08-20 10:00:00（和开始时间完全一样），保存，期望结果：能保存成功，不报错（这是原 bug 的复现路径，改之前这里会误报“结束时间必须大于等于开始时间”）步骤3: 步骤：结束时间改成比开始时间早 1 秒（如 10:00:00 改成 09:59:59），保存，期望结果：报错“结束时间必须大于等于开始时间”步骤4: 步骤：结束时间比开始时间晚 1 秒（如 10:00:01），保存，期望结果：能保存成功，不报错步骤5: 步骤：结束时间留空直接保存，期望结果：提示“必填”（原有逻辑，别被改坏）步骤6: 步骤：频率选“一次”，期望结果：页面上根本不出现结束时间，只有开始时间（原有逻辑，别被改坏）`;
+
+const linedAgentPaste = `入口：导出管理列表 → 某行“新增导出任务”或任务中心里“编辑”，频率选循环发生
+步骤1: 步骤：开始时间选 08-20 10:00:00，结束时间直接选一样的 08-20 10:00:00，保存，期望结果：能保存成功，不报错
+步骤2: 步骤：结束时间先选个大的（如 08-21 10:00:00），再重新打开结束时间面板改回 08-20 10:00:00（和开始时间完全一样），保存，期望结果：能保存成功，不报错（这是原 bug 的复现路径，改之前这里会误报“结束时间必须大于等于开始时间”）
+步骤3: 步骤：结束时间改成比开始时间早 1 秒（如 10:00:00 改成 09:59:59），保存，期望结果：报错“结束时间必须大于等于开始时间”
+步骤4: 步骤：结束时间比开始时间晚 1 秒（如 10:00:01），保存，期望结果：能保存成功，不报错
+步骤5: 步骤：结束时间留空直接保存，期望结果：提示“必填”（原有逻辑，别被改坏）
+步骤6: 步骤：频率选“一次”，期望结果：页面上根本不出现结束时间，只有开始时间（原有逻辑，别被改坏）`;
+
 describe("importPlainTestCase", () => {
   it("imports jira-style step table", () => {
     const { form, warnings } = importPlainTestCase(sample, {
@@ -41,9 +53,58 @@ describe("importPlainTestCase", () => {
     expect(formToYamlString(form)).toContain("id:");
     expect(warnings.length).toBeGreaterThan(0);
   });
+
+  it("splits mashed 步骤N + inline 期望结果 from chat/agent paste", () => {
+    const { form } = importPlainTestCase(mashedAgentPaste);
+    const ops = form.steps.filter((s) => s.kind !== "scroll");
+    expect(ops[0]?.action).toContain("导出管理列表");
+    expect(ops[0]?.action).toContain("频率选循环发生");
+    const numbered = ops.slice(1);
+    expect(numbered).toHaveLength(6);
+    expect(numbered[0]?.action).toContain("开始时间选 08-20 10:00:00");
+    expect(numbered[0]?.action).not.toContain("期望结果");
+    expect(numbered[0]?.expected).toBe("能保存成功，不报错");
+    expect(numbered[1]?.action).toContain("再重新打开结束时间面板");
+    expect(numbered[1]?.expected).toContain("能保存成功，不报错");
+    expect(numbered[2]?.expected).toContain("结束时间必须大于等于开始时间");
+    expect(numbered[3]?.action).toContain("10:00:01");
+    expect(numbered[3]?.expected).toBe("能保存成功，不报错");
+    expect(numbered[4]?.action).toContain("结束时间留空直接保存");
+    expect(numbered[4]?.expected).toContain("必填");
+    expect(numbered[5]?.action).toContain("一次");
+    expect(numbered[5]?.expected).toContain("不出现结束时间");
+    expect(form.name).toBe("导出管理列表");
+  });
+
+  it("splits per-line 步骤N with inline 期望结果", () => {
+    const { form } = importPlainTestCase(linedAgentPaste);
+    expect(form.steps.filter((s) => s.kind !== "scroll")).toHaveLength(7);
+    expect(form.steps.some((s) => s.expected.includes("必填"))).toBe(true);
+    expect(form.steps.every((s) => !s.action.includes("期望结果"))).toBe(true);
+  });
 });
 
 describe("formToCaseYaml", () => {
+  it("does not call expandDropdownVerifySteps", () => {
+    const yaml = formToCaseYaml({
+      name: "t",
+      slug: "t1",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "step",
+          action: "展开化合物下拉",
+          expected: "化合物下拉选项可见",
+        },
+      ],
+    });
+    const blob = JSON.stringify(yaml.steps);
+    expect(blob).not.toContain("打开并选择一个选项");
+    expect(blob).not.toContain("选择一个可选值");
+    expect(blob).toContain("展开化合物下拉");
+  });
+
   it("pairs action + expected", () => {
     const yaml = formToCaseYaml({
       name: "t",
@@ -238,7 +299,7 @@ describe("scroll recognition", () => {
 });
 
 describe("expandDropdownVerifySteps", () => {
-  it("splits dictionary assert into open-dropdown then assert", () => {
+  it("keeps dualSwitch without exact options as original (no fake pick)", () => {
     const form = emptyCaseForm({
       name: "t",
       slug: "t",
@@ -246,25 +307,43 @@ describe("expandDropdownVerifySteps", () => {
         {
           key: "1",
           kind: "step",
-          action:
-            "类型选「按项目」，项目选试验编号 A，展开「生成任务的中心」下拉，再改选另一项目 B",
-          expected: "中心字典为所选项目下的中心编号；切换项目后中心字典刷新",
+          action: "展开生成任务的中心下拉，再改选另一项目",
+          expected: "中心字典刷新",
         },
       ],
     });
     expandDropdownVerifySteps(form);
     const yaml = formToCaseYaml(form);
-    const acts = yaml.steps.filter((s) => "act" in s) as { act: string }[];
-    const asserts = yaml.steps.filter((s) => "assert" in s) as {
-      assert: string;
-    }[];
-    // open+select merged: two select-in-dropdown acts around a project switch
-    expect(
-      acts.filter((a) => a.act.includes("中心") && a.act.includes("打开")).length,
-    ).toBeGreaterThanOrEqual(2);
-    expect(acts.some((a) => a.act.includes("改选") || a.act.includes("切换"))).toBe(
-      true,
-    );
-    expect(asserts.length).toBeGreaterThanOrEqual(2);
+    const blob = JSON.stringify(yaml.steps);
+    expect(blob).not.toContain("选择一个可选值");
+    expect(blob).not.toContain("打开并选择一个选项");
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]!.action).toContain("展开生成任务的中心下拉");
+  });
+
+  it("rewrites single-phase dictionary verify with quoted option to canonical select", () => {
+    const form = emptyCaseForm({
+      name: "t",
+      slug: "t",
+      steps: [
+        {
+          key: "1",
+          kind: "step",
+          action: "展开「化合物」下拉，选择「A1」",
+          expected: "化合物下拉选项可见",
+        },
+      ],
+    });
+    expandDropdownVerifySteps(form);
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]!.action).toBe("将「化合物」选择为「A1」");
+    expect(parseDropdownAct(form.steps[0]!.action)).toEqual({
+      field: "化合物",
+      options: ["A1"],
+    });
+    const yaml = formToCaseYaml(form);
+    const blob = JSON.stringify(yaml.steps);
+    expect(blob).not.toContain("打开并选择一个选项");
+    expect(blob).not.toContain("选择一个可选值");
   });
 });

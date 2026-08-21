@@ -23,9 +23,17 @@ interface CaseRow {
   priority: string | null;
   summary: string | null;
   group_key: string | null;
+  source_yaml_body: string | null;
+  source_plain_text: string | null;
+  source_fingerprint: string | null;
+  compiled_from_fingerprint: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+function pick<T>(incoming: T | undefined, current: T): T {
+  return incoming !== undefined ? incoming : current;
 }
 
 function normalizePriority(v: string | null | undefined): CasePriority {
@@ -48,6 +56,10 @@ function mapCase(row: CaseRow): CaseRecord {
     priority: normalizePriority(row.priority),
     summary: row.summary ?? null,
     groupKey: row.group_key ?? null,
+    sourceYamlBody: row.source_yaml_body ?? null,
+    sourcePlainText: row.source_plain_text ?? null,
+    sourceFingerprint: row.source_fingerprint ?? null,
+    compiledFromFingerprint: row.compiled_from_fingerprint ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
@@ -138,8 +150,9 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
         `INSERT INTO cases (
           id, slug, name, yaml_body, status, source_type, source_ref, source_url,
           schema_version, checksum, priority, summary, group_key,
+          source_yaml_body, source_plain_text, source_fingerprint, compiled_from_fingerprint,
           created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       ).run(
         input.id,
         input.slug,
@@ -152,6 +165,10 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
         input.priority ?? "p1",
         input.summary ?? null,
         input.groupKey ?? null,
+        input.sourceYamlBody ?? null,
+        input.sourcePlainText ?? null,
+        input.sourceFingerprint ?? null,
+        input.compiledFromFingerprint ?? null,
         ts,
         ts,
       );
@@ -167,26 +184,33 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
       }
       const next = {
         name: input.name ?? current.name,
-        yamlBody: input.yamlBody ?? current.yamlBody,
+        yamlBody: pick(input.yamlBody, current.yamlBody),
         status: input.status ?? current.status,
         sourceType: input.sourceType ?? current.sourceType,
-        sourceRef:
-          input.sourceRef !== undefined ? input.sourceRef : current.sourceRef,
-        sourceUrl:
-          input.sourceUrl !== undefined ? input.sourceUrl : current.sourceUrl,
-        checksum:
-          input.checksum !== undefined ? input.checksum : current.checksum,
+        sourceRef: pick(input.sourceRef, current.sourceRef),
+        sourceUrl: pick(input.sourceUrl, current.sourceUrl),
+        checksum: pick(input.checksum, current.checksum),
         priority: input.priority ?? current.priority,
-        summary:
-          input.summary !== undefined ? input.summary : current.summary,
-        groupKey:
-          input.groupKey !== undefined ? input.groupKey : current.groupKey,
+        summary: pick(input.summary, current.summary),
+        groupKey: pick(input.groupKey, current.groupKey),
+        sourceYamlBody: pick(input.sourceYamlBody, current.sourceYamlBody),
+        sourcePlainText: pick(input.sourcePlainText, current.sourcePlainText),
+        sourceFingerprint: pick(
+          input.sourceFingerprint,
+          current.sourceFingerprint,
+        ),
+        compiledFromFingerprint: pick(
+          input.compiledFromFingerprint,
+          current.compiledFromFingerprint,
+        ),
       };
       db.prepare(
         `UPDATE cases SET
           name = ?, yaml_body = ?, status = ?, source_type = ?,
           source_ref = ?, source_url = ?, checksum = ?,
-          priority = ?, summary = ?, group_key = ?, updated_at = ?
+          priority = ?, summary = ?, group_key = ?,
+          source_yaml_body = ?, source_plain_text = ?, source_fingerprint = ?,
+          compiled_from_fingerprint = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
         next.name,
@@ -199,6 +223,10 @@ export function createSqliteCaseRepo(db: SqliteDb): CaseRepo {
         next.priority,
         next.summary,
         next.groupKey,
+        next.sourceYamlBody,
+        next.sourcePlainText,
+        next.sourceFingerprint,
+        next.compiledFromFingerprint,
         nowIso(),
         id,
       );

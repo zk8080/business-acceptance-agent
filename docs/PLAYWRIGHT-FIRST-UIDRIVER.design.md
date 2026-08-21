@@ -4,16 +4,18 @@
 |----|------|
 | **文档** | Playwright-first inside MidsceneUiDriver |
 | **作者** | BAA / Grok |
-| **日期** | 2026-08-19 |
-| **状态** | PR1–PR5 + PR2.1 已落地；后续补丁在 `feat/authoring-compile-preview`。默认 `playwright_first` |
+| **日期** | 2026-08-19（交接更新 2026-08-21） |
+| **状态** | PR1–PR5 + PR2.1 已落地；编写/搜索/列表筛选补丁在 `feat/authoring-compile-preview`。默认 `playwright_first` |
 | **关联** | `docs/SPEC.md` · `docs/DATA.md` · `docs/LAYOUT.md` · `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md` |
 | **仓** | `Documents/learn/business-acceptance-agent` |
 
 ---
 
-## 落地状态与下一轮交接（2026-08-19）
+## 落地状态与下一轮交接（2026-08-21）
 
-新开会话请先读仓库根目录 `AGENTS.md`（常驻红线），再读本节（分支 / 待办 / 本机用例），然后按需翻后面的原文契约。
+新开会话请先读仓库根目录 `AGENTS.md`（常驻红线），再读本节（分支 / 待办 / 本机用例），然后按需翻后面的原文契约。编写期编译细节见 `docs/CASE-STEP-COMPILE.design.md`。
+
+**编写管线（`feat/authoring-compile-preview`）：** 规范句目录 `packages/schema/src/canonical-catalog.ts`；粘贴主路径是「AI 转为规范句」→ 目录句 → `parse*`。规则解析只拆步。编译规则段不再猜口语下拉/日期。普通输入：`将「名称」输入为「文案」` / `将「描述」清空`（「填」只跟日期）。列表搜索拆两步：`将「搜索框」输入为「文案」` 只填；`点击「搜索图标」` 点 Input.Search 按钮/图标（不是按字面找「搜索图标」；无按钮才回车；**不要把回车焊进输入为**）。搜索结果：`列表「名称」均含「关键字」`；清空后再搜：`列表「名称」不只含「关键字」`；可加 `分页在第 1 页`。必填/选填星号：目录句 `「名称」、「导出类型」必填；「描述」选填`（可前缀 `「新增」弹窗：`），一步列完，不拆。口语「弹出…字段为」只轻量收成目录句。保存成功：`弹窗关闭，提示「新增成功」` 等遮罩卸掉；表格 `列表第一行「任务列表」为 0` 按表头读第一行。卡片绿/灰看操作+期望两边；一边 PW 一边 VL 标「操作 Playwright · 期望视觉」，不要当成点击也走了视觉。粘贴原文在 `source_plain_text`（`005`），否则无法再点「AI 转为规范句」。**仍未做：** TimePicker / 日期时间 / 周月。
 
 ### 代码在哪
 
@@ -45,11 +47,16 @@
 | 保存/粘贴/Jira/生成：只读+默认值 → `assertDom.fields`；`点击保存` → `点击「保存」` | `packages/schema/src/field-state.ts`，`promoteCaseYamlSteps` 在 `services` create/update |
 | Assets 每步绿/灰预览（将走 PW / VL） | `previewFormStep` + `AssetsPage` |
 | Assets 选中步骤卡片后在下方插入 | `AssetsPage`「在下方新增」菜单；顶栏 +步骤/+滚动插到选中卡后 |
-| 运行中暂停/继续 | `run-control.ts`；步骤之间停车，不改 job 状态；工作台暂停/继续 |
+| 运行中暂停/继续/中止 | `run-control.ts`；步骤之间停车。暂停不改 job 状态；中止把 job/run 标 `aborted`。工作台暂停/继续/中止 |
 | `assertDom.fields`：`name` / `value` / `disabled` / `readonly` / `error`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**。`error: true` **只认 class**：`*-form-item-has-error` / `*-form-item-explain-error`，不比对「必填」文案；折行外也能判 |
 | 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。先把已开着的 `*-select-dropdown` 设 `pointer-events:none`，再 Playwright `click({ force: true })` 目标 `*-select-selector`（antd 认 mousedown）。不要 `HTMLElement.click()`；不要**不静音**就坐标 click（会点穿仍开着的「类型」列表）。开一次、先点唯一项；**点不到且面板已开** 再往 search `fill`。已选跳过（「219606」=「219606 项目A」）；点完若下拉还开着则再点选择器收起，**不用 Esc**。找不到/重名抛错，不回退 `aiAct`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
 | Checkbox 组：`勾选「邮件」` / `在「汇总文件要求」中勾选「邮件」和「递交信」` | `parseCheckboxAct` + `tryCheckboxCheck`。先找 **`label.susar-checkbox-wrapper`**（其次 `ant-` / `label[class$=-checkbox-wrapper]`），不要用宽泛的 `[class*='-checkbox-wrapper']`。多项必须写出每个选项名 |
 | 日期：单日 `将「报告日期」填 2026-07-01`（也认 `填写` / `选择` / `改为`）；区间 `将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10` | `parseDateAct` + `tryDateFill` / `tryDateRangeFill`。**readonly** `susar-picker`（1 个 input）或 `susar-picker-range`（开始/结束 2 个）。点日历 **`*-picker-cell-in-view[title=YYYY-MM-DD]`**，按面板内可见格子翻月/年。单日句遇到 Range（2 input）当 miss，不猜开始。`选择为` 仍是下拉。找不到或重名抛错，不回退 `aiAct`。不用 Esc/Enter。**未做：** TimePicker / 日期时间 / 周月选择器 |
+| 普通输入 / 清空 / 搜索框 | `parseInputAct` + `tryTextInputFill`。`将「名称」输入为「文案」` 走 form-item；`将「搜索框」输入为「文案」` 走列表顶栏 Input.Search / placeholder「请输入…」，**只填不提交**。提交是目录句 `点击「搜索图标」`：点 `*-input-search-button` 或 suffix 放大镜，没有按钮才在搜索框回车。图标按钮没有「搜索图标」四个字，不按字面找。找不到或重名抛错，不回退 VL |
+| 必填/选填星号 | `parseRequiredMarkAsserts` + `assertDom.fields.required`。目录句 `「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填`（一步，不拆）。**必填=label `*-form-item-required`**，不是校验失败红框。口语 `弹出「新增」弹窗，字段为：名称（必填）…` 只经 `rewriteOralFieldMarks` 收成目录句（保存/编译/存量执行），不进目录。找不到或星号不符抛错，不回退 `aiAssert`。卡片同时有操作和期望时两边都能走 DOM 才标绿 |
+| 弹窗关闭 / 成功提示 | `parseDismissResultAssert` + `waitModalClosed` / `waitToastVisible`。目录句 `弹窗关闭，提示「新增成功」` |
+| 列表第一行 | 关键词是「列表第一行」：先等弹窗/遮罩卸掉，再按表头读第一行单元格。目录句 `列表第一行「任务列表」为 0`。句中若带「新增成功」只当 toast，不当路由。没有「列」为「值」时等关弹窗后再视觉看第一行 |
+| 列表筛选 / 恢复 | `列表「名称」均含「关键字」` / `列表「名称」不只含「关键字」` / `分页在第 1 页`。按表头读可见行，不看截图。不要写「恢复全量列表」「该关键字」。口语只在编译时用上一步搜索框输入收成目录句，不发明共 N 条 |
 
 ### 本机用例（SQLite）
 
@@ -61,6 +68,7 @@
 | `sheng-cheng-ren-wu-an-xiang-mu` | 生成任务 · 按项目生成中心任务 | 项目 `219606` / 中心 `271183` / 角色 `主要研究者` → 保存消失 |
 | `sheng-cheng-ren-wu-an-hua-he-wu` | 生成任务 · 按化合物生成中心任务 | 化合物 `A1`+`A10` / 项目 `212358` / 中心 `258083` → 保存消失 |
 | `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` | 生成任务弹窗滚动直到底部字段可见 | 短滚动门禁 |
+| `export-management-search` | 导出管理搜索 | 搜索框只填 + `点击「搜索图标」`；筛选 `列表「名称」均含`；清空后再搜 `不只含` |
 
 导出副本在 `data/cases/*.yaml`（进 git；**SQLite 仍是运行真相**）。空保存不比对「必填」文案。已删仍有效：日期先后、去空格、反复切类型（那些还是视觉/用例噪音）。
 - 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`；区间日期 `2026-07-01`～`2026-07-10`。
@@ -83,6 +91,10 @@
 - 「生成任务的项目」选 `212358` 卡几分钟、项就在第一页（本机复现：form-item `label.evaluate({timeout:800})` 仍等了 **30000ms**）。两层原因：① `locator.evaluate(fn, { timeout: 800 })` 的第二参是 **arg 不是 options**，超时没生效，默认仍 30s；② `getByLabel` 命中 Select 内部空的 `type=search`，`click`/`evaluateHandle` 要等布局稳定，化合物多选后表单还在动。已改：按 label 标 `*-select-selector`；`evaluate(fn, arg, { timeout })` 必须第三参才是超时。选项用 `evaluate` 对**行** dispatch 鼠标事件（`title`/文案，无 `role=option` 也能点）。找不到且面板已开再往该字段的 search `fill({ force: true })`。
 - 步骤 5 选「项目」`219606` 报 miss，截图里框里却有 `219606`：`HTMLElement.click()` 只派发 `click`，**不派发 mousedown**。rc-select / antd 在 **mousedown** 打开下拉。列表没开，随后把 search `input.value` 设成 `219606`（看起来像选中）。已改：静音已开下拉后 Playwright `click({ force: true })`（可信 mousedown）；**面板没开不要往 search 填**；筛选用 `fill`，不要裸赋值。
 - 选「按项目生成中心任务」后页面变成「按化合物」（run `01M0CG8ZAFH623F9Y5H96K1EEA`）：步骤 4 `assertDom` 仍是按项目，步骤 5 坐标点「项目」时类型列表还开着、盖在项目选择器上，mouseup 点到「按化合物」。已改：打开前把已有 `*-select-dropdown` 设 `pointer-events:none`，再点目标选择器；点选项从最新面板开始、对行节点 dispatch。单测锁：类型选项盖住项目选择器时不得改类型。
+- `将「搜索框」输入为` 报找不到 form-item「搜索框」：列表顶栏是 antd **Input.Search**，没有 form-item label。已改：`isSearchInputField` 走 `*-input-search` / placeholder「请输入」，不是表单项。
+- `点击「搜索图标」` 报找不到按钮：精确单击按**按钮上的字**找，放大镜没有「搜索图标」四个字。已改：点 `*-input-search-button` 或外壳里的 `icon-search` / `aria-label=search`；没有按钮才回车。**不要**把回车焊进「输入为」（句子只说填）。
+- 编写页灰、运行记录 PW：YAML 相邻 `act` + `assert` 在表单合成一张卡；期望「列表只剩…」仍是口语时整张标视觉。已改：两边不全绿时标「操作 Playwright · 期望视觉」。
+- `恢复全量列表` 视觉失败（run `01M0HPE9KFE0JF6VSFAW7ZNJYX`）：截图已是空搜索框 + 共 8 条，模型按字面找「恢复全量列表」四字，还把 8 行说成 1 条。已改目录句 `列表「名称」均含 / 不只含` + `分页在第 1 页`，按表头读单元格，不看截图。口语「该关键字 / 恢复全量列表」只在编译时用上一步搜索框输入收成目录句，不发明共 N 条。
 
 ### 本轮已做：下拉多选走 Playwright（精确名）；没有做「第一个可见」（2026-08-18）
 
@@ -112,7 +124,7 @@
 | 1 | 开实验开关跑通两条生成任务主路径；until / 精确下拉（含化合物多选）/ 勾选绿步 `modelCalls=0` | **已做**。残留 `act: DOM断言` 已改走 `assertDom`（预览/记录应一致，不再 VL） |
 | 2 | **PR2.1** 翻 `STAGE_DEFAULT=playwright_first`（门禁：上一条绿步 0 VL） | **已做** |
 | 3 | 日期控件 Playwright | **已做** RangePicker 本机跑通；单日 DatePicker 代码+fixture 已补。**不新开生成任务用例**；单日本机验收等有真实单日字段再写短用例 |
-| 4 | 编写期把口语收成规范句（保存时 `选择中心编号271183` → `选择为「271183」`） | **未做** |
+| 4 | 编写期把口语收成规范句（保存时 `选择中心编号271183` → `选择为「271183」`） | **已做编译管线**（目录 + 规则拆步 + AI 改写 + 门禁）。规则段仍不猜无字段名的口语下拉 |
 | 5 | 必填红框用 `assertDom` 认 `form-item-explain`（若要加回空保存用例） | **已做**。`fields.error: true/false` 只认错误 class，不比对文案。独立用例 `sheng-cheng-ren-wu-bi-tian` |
 | 6 | `feat/authoring-compile-preview` 补进文档栈 / 开 PR；用例 YAML 导出进仓库 | YAML 已进 `data/cases/*.yaml`（sqlite 仍 ignore）。**开 PR / 补进文档栈未做** |
 
@@ -125,9 +137,9 @@
 文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
 前缀：susar- 不是 ant-
 开关：STAGE_DEFAULT=playwright_first（不 seed；锁回旧路径选 midscene_only）
-已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停；PR2.1 默认；AGENTS.md 入库；必填红框只认错误 class；生成任务拆成必填/按项目/按化合物
-待做：编写期收口语句；开 PR / 补进文档栈。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务
-入口：dropdown-act.ts + date-act.ts + tryDropdownSelect（静音残留下拉 + force click）/ tryDateFill / tryDateRangeFill；必填红框 `fields.error: true`（只认 class）
+已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停/中止；PR2.1 默认；AGENTS.md 入库；必填红框只认错误 class；生成任务拆成必填/按项目/按化合物；普通输入「输入为 / 清空」（「填」只跟日期）；搜索框只填 + 点击「搜索图标」；列表均含/不只含/分页；「字段」必填/选填星号（一步目录句）+ 卡片操作/期望同时绿才标 PW；混合卡标「操作 Playwright · 期望视觉」
+待做：开 PR / 补进文档栈。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务。TimePicker / 日期时间 / 周月仍未做。
+入口：dropdown-act.ts + date-act.ts + input-act.ts + list-assert.ts + tryDropdownSelect / tryDateFill / tryDateRangeFill / tryTextInputFill / tryQuotedClick / assertListFilter；必填红框 `fields.error: true`（只认 class）
 ```
 
 ---
@@ -558,7 +570,7 @@ export async function visibleCount(loc: Locator): Promise<number> {
 | 14 | `点击「 保存 」` | pw，normalize 后 `保存` |
 | 15 | `hover「更多」` | vl |
 | 16 | `双击「行」` | vl |
-| 17 | `点击「确定」按钮` | vl（引号后还有字，非整句） |
+| 17 | `点击「确定」按钮` | pw，剥尾缀「按钮」，ref=`确定` |
 | 18 | `点击「显示」` | pw，ref=`显示`（**不**因 VIS_SUFFIX 变空） |
 | 19 | `点击「更多字段」` | pw，ref=`更多字段`（**不**剥成 `更多`） |
 

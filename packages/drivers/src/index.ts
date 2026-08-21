@@ -34,3 +34,4 @@ export {
   type MidsceneConfig,
   type StoredMidsceneSettings,
 } from "./ui/midscene-config.js";
+export { probeMidsceneEndpoint } from "./ui/midscene-probe.js";

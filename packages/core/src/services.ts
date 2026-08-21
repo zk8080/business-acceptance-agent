@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ulid } from "ulid";
 import {
   parseUiExecPolicy,
+  STAGE_DEFAULT,
   type CaseRecord,
   type CaseRepo,
   type JobRepo,
@@ -13,18 +14,36 @@ import {
 import {
   ErrorCode,
   caseYamlToYamlString,
+  deriveCompileStatus,
   parseCaseYaml,
   promoteCaseYamlSteps,
+  type AcceptCompileRequest,
+  type CaseDetail,
   type CaseFormModel,
+  type CaseListItem,
+  type CompileCaseResult,
   type CreateRun,
   type GenerateCaseRequest,
   type ImportJiraCaseResult,
   type ImportJiraCasesRequest,
   type ImportJiraCasesResponse,
   type SessionStatus,
+  type TestGeneratorRequest,
+  type TestGeneratorResult,
+  type TestMidsceneRequest,
+  type TestMidsceneResult,
   type UpdateSettings,
   type UpsertCase,
 } from "@baa/schema";
+import {
+  acceptCompileImpl,
+  compileCaseImpl,
+  fingerprintYamlBody,
+  liveUiExecPolicy,
+  previewCountsOf,
+  resetCaseExecutionImpl,
+  toCaseDetail,
+} from "./compile-case.js";
 import { generateCaseFromPlain, sessionReady, type LlmComplete } from "@baa/skills";
 import {
   DEFAULT_JIRA_FIELDS,
@@ -89,7 +108,24 @@ export interface AppContext {
   worker: JobWorker;
   runControl?: RunControl;
   /** Resolve LLM from latest settings + env on each call */
-  resolveLlm: () => Promise<LlmComplete>;
+  resolveLlm: (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+  }) => Promise<LlmComplete>;
+  /** Midscene vision endpoint probe (no browser, no execute). */
+  resolveMidscene: (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    family?: string;
+  }) => Promise<{
+    configured: boolean;
+    model: string | null;
+    family: string | null;
+    source: string | null;
+    complete: (opts?: { signal?: AbortSignal }) => Promise<string>;
+  }>;
   /** Optional: resolve UI driver (for diagnostics / future use) */
   resolveUi?: (opts?: ResolveUiOptions) => Promise<UiTools>;
   /**
@@ -105,21 +141,7 @@ export interface AppContext {
   resolveJiraConfig?: () => Promise<JiraConfig | null>;
 }
 
-export interface CaseDetail {
-  id: string;
-  slug: string;
-  name: string;
-  yamlBody: string;
-  status: string;
-  sourceType: string;
-  sourceRef: string | null;
-  sourceUrl: string | null;
-  priority: string;
-  summary: string | null;
-  groupKey: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { CaseDetail };
 
 export interface RunDetail {
   id: string;
@@ -191,22 +213,14 @@ export interface AppServices {
   connectSession(opts?: {
     launchChrome?: boolean;
   }): Promise<ConnectSessionResult>;
-  listCases(): Promise<
-    {
-      id: string;
-      slug: string;
-      name: string;
-      status: string;
-      priority: string;
-      summary: string | null;
-      groupKey: string | null;
-      updatedAt: string;
-    }[]
-  >;
+  listCases(): Promise<CaseListItem[]>;
   getCase(id: string): Promise<CaseDetail>;
   createCase(input: UpsertCase): Promise<CaseDetail>;
   updateCase(id: string, input: UpsertCase): Promise<CaseDetail>;
   deleteCase(id: string): Promise<void>;
+  compileCase(id: string): Promise<CompileCaseResult>;
+  acceptCompile(id: string, input: AcceptCompileRequest): Promise<CaseDetail>;
+  resetCaseExecution(id: string): Promise<CaseDetail>;
   listSuites(): Promise<
     {
       id: string;
@@ -244,6 +258,7 @@ export interface AppServices {
   createRun(input: CreateRun): Promise<{ jobId: string; runId: string | null }>;
   pauseExecute(): Promise<{ jobId: string; paused: boolean }>;
   resumeExecute(): Promise<{ jobId: string; paused: boolean }>;
+  abortExecute(): Promise<{ jobId: string; aborted: boolean }>;
   getJob(id: string): Promise<{
     id: string;
     type: string;
@@ -260,6 +275,8 @@ export interface AppServices {
   updateSettings(
     input: UpdateSettings,
   ): Promise<Record<string, string | boolean | object | null>>;
+  testGenerator(input?: TestGeneratorRequest): Promise<TestGeneratorResult>;
+  testMidscene(input?: TestMidsceneRequest): Promise<TestMidsceneResult>;
   generateCase(input: GenerateCaseRequest): Promise<{
     form: CaseFormModel;
     yamlBody: string;
@@ -276,24 +293,6 @@ export interface AppServices {
 
 function checksum(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
-}
-
-function toCaseDetail(c: CaseRecord): CaseDetail {
-  return {
-    id: c.id,
-    slug: c.slug,
-    name: c.name,
-    yamlBody: c.yamlBody,
-    status: c.status,
-    sourceType: c.sourceType,
-    sourceRef: c.sourceRef,
-    sourceUrl: c.sourceUrl,
-    priority: c.priority,
-    summary: c.summary,
-    groupKey: c.groupKey,
-    createdAt: c.createdAt,
-    updatedAt: c.updatedAt,
-  };
 }
 
 async function readBusinessPage(settings: SettingsRepo): Promise<{
@@ -314,6 +313,9 @@ async function readBusinessPage(settings: SettingsRepo): Promise<{
 
 export function createAppServices(ctx: AppContext): AppServices {
   const runControl = ctx.runControl ?? createRunControl();
+  async function detailOf(c: CaseRecord): Promise<CaseDetail> {
+    return toCaseDetail(c, await liveUiExecPolicy(ctx.settings));
+  }
   async function readSession(opts?: {
     bringToFront?: boolean;
   }): Promise<SessionStatus> {
@@ -384,6 +386,7 @@ export function createAppServices(ctx: AppContext): AppServices {
 
     async listCases() {
       const rows = await ctx.cases.list({});
+      const policy = await liveUiExecPolicy(ctx.settings);
       return rows.map((c) => ({
         id: c.id,
         slug: c.slug,
@@ -393,6 +396,13 @@ export function createAppServices(ctx: AppContext): AppServices {
         summary: c.summary,
         groupKey: c.groupKey,
         updatedAt: c.updatedAt,
+        compileStatus: deriveCompileStatus({
+          compiledFromFingerprint: c.compiledFromFingerprint,
+          sourceFingerprint: c.sourceFingerprint,
+        }),
+        sourceFingerprint: c.sourceFingerprint,
+        compiledFromFingerprint: c.compiledFromFingerprint,
+        previewCounts: previewCountsOf(c.yamlBody, policy),
       }));
     },
 
@@ -401,7 +411,7 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!c || c.deletedAt) {
         throw new DomainError(ErrorCode.NOT_FOUND, `Case not found: ${id}`, 404);
       }
-      return toCaseDetail(c);
+      return detailOf(c);
     },
 
     async createCase(input) {
@@ -432,10 +442,15 @@ export function createAppServices(ctx: AppContext): AppServices {
         summary: input.summary ?? null,
         groupKey: input.groupKey ?? null,
       });
+      const plain = input.sourcePlainText?.trim() || null;
       await ctx.cases.update(created.id, {
         checksum: checksum(yamlBody),
+        sourceYamlBody: yamlBody,
+        sourceFingerprint: fingerprintYamlBody(yamlBody),
+        compiledFromFingerprint: null,
+        ...(plain ? { sourcePlainText: plain } : {}),
       });
-      return toCaseDetail((await ctx.cases.get(created.id))!);
+      return detailOf((await ctx.cases.get(created.id))!);
     },
 
     async updateCase(id, input) {
@@ -471,6 +486,7 @@ export function createAppServices(ctx: AppContext): AppServices {
         );
       }
 
+      const preserveSource = Boolean(current.compiledFromFingerprint);
       const updated = await ctx.cases.update(id, {
         name: parsed.data.name,
         yamlBody,
@@ -490,8 +506,30 @@ export function createAppServices(ctx: AppContext): AppServices {
           input.summary !== undefined ? input.summary : current.summary,
         groupKey:
           input.groupKey !== undefined ? input.groupKey : current.groupKey,
+        ...(preserveSource
+          ? {}
+          : {
+              sourceYamlBody: yamlBody,
+              sourceFingerprint: fingerprintYamlBody(yamlBody),
+              compiledFromFingerprint: null,
+              ...(input.sourcePlainText !== undefined
+                ? { sourcePlainText: input.sourcePlainText?.trim() || null }
+                : {}),
+            }),
       });
-      return toCaseDetail(updated);
+      return detailOf(updated);
+    },
+
+    compileCase(id) {
+      return compileCaseImpl(ctx, id);
+    },
+
+    acceptCompile(id, input) {
+      return acceptCompileImpl(ctx, id, input.steps);
+    },
+
+    resetCaseExecution(id) {
+      return resetCaseExecutionImpl(ctx, id);
     },
 
     async deleteCase(id) {
@@ -762,8 +800,28 @@ export function createAppServices(ctx: AppContext): AppServices {
           409,
         );
       }
+      if (runControl.isAborted(active.id)) {
+        throw new DomainError(
+          ErrorCode.EXECUTE_ABORTED,
+          "任务正在中止，不能继续",
+          409,
+        );
+      }
       runControl.resume(active.id);
       return { jobId: active.id, paused: false };
+    },
+
+    async abortExecute() {
+      const active = await ctx.jobs.findActiveExecute();
+      if (!active) {
+        throw new DomainError(
+          ErrorCode.NOT_FOUND,
+          "当前没有正在执行的任务",
+          409,
+        );
+      }
+      runControl.abort(active.id);
+      return { jobId: active.id, aborted: true };
     },
 
     async getJob(id) {
@@ -855,6 +913,110 @@ export function createAppServices(ctx: AppContext): AppServices {
       };
     },
 
+    async testGenerator(input = {}) {
+      const overlay = {
+        baseUrl: input.base_url?.trim() || undefined,
+        apiKey: input.api_key?.trim() || undefined,
+        model: input.model?.trim() || undefined,
+      };
+      const llm = await ctx.resolveLlm(overlay);
+      if (!llm.configured) {
+        throw new DomainError(
+          ErrorCode.GENERATOR_NOT_CONFIGURED,
+          "未配置生成模型。请填写 Base URL、Model 和 API Key（或已保存/环境变量），然后再测。",
+          400,
+        );
+      }
+      const started = Date.now();
+      try {
+        const reply = await llm.complete(
+          [
+            {
+              role: "user",
+              content: "Reply with the single word ok and nothing else.",
+            },
+          ],
+          { signal: AbortSignal.timeout(15_000) },
+        );
+        const preview = (reply ?? "").trim().slice(0, 200);
+        if (!preview) {
+          throw new DomainError(
+            ErrorCode.GENERATOR_FAILED,
+            "生成模型返回空内容",
+            502,
+          );
+        }
+        return {
+          ok: true as const,
+          model: llm.model,
+          latency_ms: Date.now() - started,
+          reply_preview: preview,
+          source: llm.source ?? null,
+        };
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        const message = err instanceof Error ? err.message : String(err);
+        const timedOut =
+          (err instanceof Error && err.name === "AbortError") ||
+          /超时/.test(message);
+        throw new DomainError(
+          ErrorCode.GENERATOR_FAILED,
+          timedOut ? "测试超时（15 秒内未返回）" : message,
+          timedOut ? 504 : 502,
+        );
+      }
+    },
+
+    async testMidscene(input = {}) {
+      const overlay = {
+        baseUrl: input.base_url?.trim() || undefined,
+        apiKey: input.api_key?.trim() || undefined,
+        model: input.model?.trim() || undefined,
+        family: input.family?.trim() || undefined,
+      };
+      const mid = await ctx.resolveMidscene(overlay);
+      if (!mid.configured) {
+        throw new DomainError(
+          ErrorCode.MIDSCENE_NOT_CONFIGURED,
+          "未配置 Midscene。请填写 Base URL、Model 和 API Key（或已保存/环境变量），然后再测。",
+          400,
+        );
+      }
+      const started = Date.now();
+      try {
+        const reply = await mid.complete({
+          signal: AbortSignal.timeout(15_000),
+        });
+        const preview = (reply ?? "").trim().slice(0, 200);
+        if (!preview) {
+          throw new DomainError(
+            ErrorCode.MIDSCENE_FAILED,
+            "Midscene 返回空内容",
+            502,
+          );
+        }
+        return {
+          ok: true as const,
+          model: mid.model,
+          family: mid.family,
+          latency_ms: Date.now() - started,
+          reply_preview: preview,
+          source: mid.source ?? null,
+        };
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        const message = err instanceof Error ? err.message : String(err);
+        const timedOut =
+          (err instanceof Error && err.name === "AbortError") ||
+          /超时/.test(message);
+        throw new DomainError(
+          ErrorCode.MIDSCENE_FAILED,
+          timedOut ? "测试超时（15 秒内未返回）" : message,
+          timedOut ? 504 : 502,
+        );
+      }
+    },
+
     async generateCase(input) {
       try {
         const llm = await ctx.resolveLlm();
@@ -871,6 +1033,7 @@ export function createAppServices(ctx: AppContext): AppServices {
             yamlBody: result.yamlBody,
             status: "active",
             sourceType: "paste",
+            sourcePlainText: input.plainText,
           });
         }
 
@@ -1078,6 +1241,7 @@ export function createAppServices(ctx: AppContext): AppServices {
       return {
         ...wb,
         paused: Boolean(wb.busyJobId && runControl.isPaused(wb.busyJobId)),
+        aborting: Boolean(wb.busyJobId && runControl.isAborted(wb.busyJobId)),
       };
     },
   };
@@ -1180,7 +1344,12 @@ async function persistJiraCase(
     sourceUrl: string;
     onExists: "update" | "skip" | "fail";
   },
-): Promise<{ action: "created" | "updated" | "skipped"; case: CaseDetail }> {
+): Promise<{
+  action: "created" | "updated" | "skipped";
+  case: CaseDetail;
+  executionPreserved: boolean;
+  persistWarnings: string[];
+}> {
   const parsed0 = parseCaseYaml(input.yamlBody);
   if (!parsed0.ok) {
     throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed0.error, 400);
@@ -1192,7 +1361,12 @@ async function persistJiraCase(
   );
   if (active) {
     if (input.onExists === "skip") {
-      return { action: "skipped", case: toCaseDetail(active) };
+      return {
+        action: "skipped",
+        case: toCaseDetail(active, STAGE_DEFAULT),
+        executionPreserved: false,
+        persistWarnings: [],
+      };
     }
     if (input.onExists === "fail") {
       throw new DomainError(
@@ -1206,18 +1380,7 @@ async function persistJiraCase(
     if (!reparse.ok) {
       throw new DomainError(ErrorCode.VALIDATION_FAILED, reparse.error, 400);
     }
-    const updated = await ctx.cases.update(active.id, {
-      name: input.name,
-      yamlBody,
-      sourceType: "jira_test_case",
-      sourceRef: input.sourceRef,
-      sourceUrl: input.sourceUrl,
-      priority: input.priority,
-      summary: input.summary,
-      groupKey: input.groupKey,
-      checksum: checksum(yamlBody),
-    });
-    return { action: "updated", case: toCaseDetail(updated) };
+    return writeJiraCaseUpdate(ctx, active, input, yamlBody);
   }
 
   const deleted = await ctx.cases.getBySourceRef(
@@ -1227,7 +1390,12 @@ async function persistJiraCase(
   );
   if (deleted?.deletedAt) {
     if (input.onExists === "skip") {
-      return { action: "skipped", case: toCaseDetail(deleted) };
+      return {
+        action: "skipped",
+        case: toCaseDetail(deleted, STAGE_DEFAULT),
+        executionPreserved: false,
+        persistWarnings: [],
+      };
     }
     if (input.onExists === "fail") {
       throw new DomainError(
@@ -1236,25 +1404,13 @@ async function persistJiraCase(
         409,
       );
     }
-    await ctx.cases.restore(deleted.id);
+    const restored = await ctx.cases.restore(deleted.id);
     const yamlBody = ensureYamlId(input.yamlBody, deleted.slug);
     const reparse = parseCaseYaml(yamlBody);
     if (!reparse.ok) {
       throw new DomainError(ErrorCode.VALIDATION_FAILED, reparse.error, 400);
     }
-    const updated = await ctx.cases.update(deleted.id, {
-      name: input.name,
-      yamlBody,
-      status: "active",
-      sourceType: "jira_test_case",
-      sourceRef: input.sourceRef,
-      sourceUrl: input.sourceUrl,
-      priority: input.priority,
-      summary: input.summary,
-      groupKey: input.groupKey,
-      checksum: checksum(yamlBody),
-    });
-    return { action: "updated", case: toCaseDetail(updated) };
+    return writeJiraCaseUpdate(ctx, restored, input, yamlBody);
   }
 
   const slug = await allocSlug(ctx.cases, input.sourceRef);
@@ -1269,7 +1425,67 @@ async function persistJiraCase(
     summary: input.summary,
     groupKey: input.groupKey,
   });
-  return { action: "created", case: created };
+  return {
+    action: "created",
+    case: created,
+    executionPreserved: false,
+    persistWarnings: [],
+  };
+}
+
+async function writeJiraCaseUpdate(
+  ctx: AppContext,
+  row: CaseRecord,
+  input: {
+    name: string;
+    priority: "p0" | "p1" | "p2";
+    summary: string | null;
+    groupKey: string | null;
+    sourceRef: string;
+    sourceUrl: string;
+  },
+  yamlBody: string,
+): Promise<{
+  action: "updated";
+  case: CaseDetail;
+  executionPreserved: boolean;
+  persistWarnings: string[];
+}> {
+  const fp = fingerprintYamlBody(yamlBody);
+  const preserveExec = Boolean(row.compiledFromFingerprint);
+  const meta = {
+    name: input.name,
+    status: "active" as const,
+    sourceType: "jira_test_case" as const,
+    sourceRef: input.sourceRef,
+    sourceUrl: input.sourceUrl,
+    priority: input.priority,
+    summary: input.summary,
+    groupKey: input.groupKey,
+    sourceYamlBody: yamlBody,
+    sourceFingerprint: fp,
+  };
+  if (preserveExec) {
+    const updated = await ctx.cases.update(row.id, meta);
+    return {
+      action: "updated",
+      case: toCaseDetail(updated, STAGE_DEFAULT),
+      executionPreserved: true,
+      persistWarnings: ["已更新来源，执行正文未改（来源已更新）"],
+    };
+  }
+  const updated = await ctx.cases.update(row.id, {
+    ...meta,
+    yamlBody,
+    checksum: checksum(yamlBody),
+    compiledFromFingerprint: null,
+  });
+  return {
+    action: "updated",
+    case: toCaseDetail(updated, STAGE_DEFAULT),
+    executionPreserved: false,
+    persistWarnings: [],
+  };
 }
 
 async function importJiraCasesImpl(
@@ -1400,7 +1616,7 @@ async function importJiraCasesImpl(
         caseId: persisted.case.id,
         slug: persisted.case.slug,
         name: persisted.case.name,
-        warnings: normalized.warnings,
+        warnings: [...normalized.warnings, ...persisted.persistWarnings],
         mappingSource: normalized.mappingSource,
       };
     } catch (err) {

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  CANONICAL_CATALOG_HINT,
+  COMPILE_GREEN_HINT,
   caseYamlToForm,
+  compileGate,
   emptyCaseForm,
   formToYamlString,
   importPlainTestCase,
@@ -10,8 +13,15 @@ import {
   suggestSlug,
   type CaseFormModel,
   type CaseFormStep,
+  type CompileCaseResult,
+  type CompileCandidateStep,
 } from "@baa/schema";
 import { api } from "../api/client";
+import {
+  canonicalFromYaml,
+  compileStatusLabel,
+  formCanonical,
+} from "../compile-ui";
 
 type CaseItem = {
   id: string;
@@ -22,6 +32,8 @@ type CaseItem = {
   summary?: string | null;
   groupKey?: string | null;
   updatedAt: string;
+  compileStatus?: string;
+  previewCounts?: { playwright: number; midscene: number };
 };
 
 type EditorView = "form" | "import" | "yaml";
@@ -91,6 +103,30 @@ function formatTime(iso: string): string {
   }
 }
 
+function SourceStepsPreview({ yaml }: { yaml: string }) {
+  const parsed = parseCaseYaml(yaml);
+  if (!parsed.ok) {
+    return <pre className="mono compile-source-pre">{yaml}</pre>;
+  }
+  const steps = caseYamlToForm(parsed.data).steps;
+  if (steps.length === 0) {
+    return <p className="muted">来源没有步骤</p>;
+  }
+  return (
+    <ol className="compile-source-steps">
+      {steps.map((s, i) => (
+        <li key={s.key || i}>
+          <div>
+            {s.action ||
+              (s.kind === "scroll" ? `滚动直到 ${s.scrollUntil || "—"}` : "—")}
+          </div>
+          {s.expected ? <div className="muted">{s.expected}</div> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function AssetsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -122,6 +158,19 @@ export function AssetsPage() {
   const [selectedStepKey, setSelectedStepKey] = useState<string | null>(null);
   const [insertMenuFor, setInsertMenuFor] = useState<string | null>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
+  const [compileStatus, setCompileStatus] = useState<string>("uncompiled");
+  const [sourceYamlBody, setSourceYamlBody] = useState<string | null>(null);
+  const [sourcePlainText, setSourcePlainText] = useState<string | null>(null);
+  const [sourceCanonical, setSourceCanonical] = useState<string | null>(null);
+  const [lastSavedCanonical, setLastSavedCanonical] = useState<string>("");
+  const [compileResult, setCompileResult] = useState<CompileCaseResult | null>(
+    null,
+  );
+  const [candidateSteps, setCandidateSteps] = useState<
+    CompileCandidateStep[] | null
+  >(null);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [execStepsCollapsed, setExecStepsCollapsed] = useState(false);
 
   const refresh = useCallback(async () => {
     const res = await api.listCases();
@@ -199,7 +248,30 @@ export function AssetsPage() {
     );
   }, [cases, query]);
 
+  function clearCompileUi() {
+    setCompileResult(null);
+    setCandidateSteps(null);
+    setExecStepsCollapsed(false);
+  }
+
+  function applyCaseDetail(c: Record<string, unknown>, nextForm: CaseFormModel) {
+    setCompileStatus(String(c.compileStatus ?? "uncompiled"));
+    const src =
+      typeof c.sourceYamlBody === "string" ? c.sourceYamlBody : null;
+    setSourceYamlBody(src);
+    const plain =
+      typeof c.sourcePlainText === "string" ? c.sourcePlainText : "";
+    setSourcePlainText(plain.trim() ? plain : null);
+    setPasteText(plain);
+    setSourceCanonical(canonicalFromYaml(src) ?? formCanonical(nextForm));
+    setLastSavedCanonical(formCanonical(nextForm));
+    setSourceOpen(c.compileStatus === "source_updated");
+  }
+
   function closeEditor() {
+    if (candidateSteps) {
+      if (!window.confirm("有未接受的编译结果，关闭将丢弃")) return;
+    }
     setEditorOpen(false);
     setError(null);
     setMessage(null);
@@ -207,6 +279,7 @@ export function AssetsPage() {
     setView("form");
     setSelectedStepKey(null);
     setInsertMenuFor(null);
+    clearCompileUi();
     // keep selection for highlight; clear deep link
     setSearchParams({}, { replace: true });
   }
@@ -227,6 +300,13 @@ export function AssetsPage() {
     setShowAdvancedMeta(false);
     setSelectedStepKey(null);
     setInsertMenuFor(null);
+    setCompileStatus("uncompiled");
+    setSourceYamlBody(null);
+    setSourcePlainText(null);
+    setSourceCanonical(null);
+    setLastSavedCanonical("");
+    clearCompileUi();
+    setSourceOpen(false);
     setEditorOpen(true);
     setSearchParams({}, { replace: true });
   }
@@ -249,19 +329,22 @@ export function AssetsPage() {
       setSummary(typeof c.summary === "string" ? c.summary : "");
       setGroupKey(typeof c.groupKey === "string" ? c.groupKey : "");
       const parsed = parseCaseYaml(body);
+      let nextForm: CaseFormModel;
       if (parsed.ok) {
-        setForm(caseYamlToForm(parsed.data));
+        nextForm = caseYamlToForm(parsed.data);
+        setForm(nextForm);
         setSlugTouched(true);
       } else {
-        setForm(
-          emptyCaseForm({
-            name: String(c.name ?? ""),
-            slug: String(c.slug ?? ""),
-          }),
-        );
+        nextForm = emptyCaseForm({
+          name: String(c.name ?? ""),
+          slug: String(c.slug ?? ""),
+        });
+        setForm(nextForm);
         setView("yaml");
         setError(`YAML 无法解析为表单：${parsed.error}`);
       }
+      applyCaseDetail(c, nextForm);
+      clearCompileUi();
       setEditorOpen(true);
       setSearchParams({ edit: id }, { replace: true });
     } catch (err) {
@@ -282,7 +365,7 @@ export function AssetsPage() {
     setSlugTouched(true);
   }
 
-  async function save() {
+  async function save(): Promise<boolean> {
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -300,25 +383,39 @@ export function AssetsPage() {
         summary: summary.trim() || null,
         groupKey: groupKey.trim() || null,
       };
+      const plain = pasteText.trim();
+      const sourcePatch =
+        compileStatus === "uncompiled" && plain
+          ? { sourcePlainText: plain }
+          : {};
       if (selectedId) {
-        await api.updateCase(selectedId, { yamlBody: body, ...meta });
+        const updated = await api.updateCase(selectedId, {
+          yamlBody: body,
+          ...meta,
+          ...sourcePatch,
+        });
+        applyCaseDetail(updated, form);
         setMessage("已保存");
       } else {
         const created = await api.createCase({
           yamlBody: body,
           status: "active",
-          sourceType: view === "import" ? "paste" : "manual",
+          sourceType: plain || view === "import" ? "paste" : "manual",
           ...meta,
+          ...sourcePatch,
         });
         const id = String(created.id);
         setSelectedId(id);
         setSearchParams({ edit: id }, { replace: true });
+        applyCaseDetail(created, form);
         setMessage("已创建用例");
       }
       setView("form");
       await refresh();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -337,6 +434,111 @@ export function AssetsPage() {
       setSelectedId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCompile() {
+    if (!selectedId) {
+      setError("请先保存用例再编译");
+      return;
+    }
+    const dirty = formCanonical(form) !== lastSavedCanonical;
+    const sourceC = sourceCanonical ?? lastSavedCanonical;
+    if (compileStatus === "uncompiled" && dirty) {
+      if (
+        !window.confirm(
+          "请先保存，编译输入是来源=上次保存的执行。确定将先保存再编译？",
+        )
+      ) {
+        return;
+      }
+      const ok = await save();
+      if (!ok) return;
+    } else if (formCanonical(form) !== sourceC) {
+      if (
+        !window.confirm(
+          "将以来源重新编译，表单里改过的执行步骤在接受后会被覆盖。",
+        )
+      ) {
+        return;
+      }
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.compileCase(selectedId);
+      setCompileResult(result);
+      setCandidateSteps(result.candidateSteps.map((s) => ({ ...s })));
+      setExecStepsCollapsed(true);
+      applyCaseDetail(result.case, form);
+      setMessage("已出编译候选，确认后写入执行正文");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "编译失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function acceptCompile() {
+    if (!selectedId || !candidateSteps) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.acceptCompile(selectedId, {
+        steps: candidateSteps,
+      });
+      const body = String(saved.yamlBody ?? "");
+      setYamlBody(body);
+      const parsed = parseCaseYaml(body);
+      if (parsed.ok) {
+        const nextForm = caseYamlToForm(parsed.data);
+        setForm(nextForm);
+        applyCaseDetail(saved, nextForm);
+      }
+      clearCompileUi();
+      setMessage("已接受编译并保存");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "接受编译失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function cancelCompile() {
+    clearCompileUi();
+    setMessage("已取消编译");
+  }
+
+  async function resetExecution() {
+    if (!selectedId) return;
+    if (
+      !window.confirm(
+        "将用当前来源覆盖执行步骤。已编译的句式和你在表单里改过的步骤都会丢失，且立即保存。是否继续？",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.resetCaseExecution(selectedId);
+      const body = String(saved.yamlBody ?? "");
+      setYamlBody(body);
+      const parsed = parseCaseYaml(body);
+      if (parsed.ok) {
+        const nextForm = caseYamlToForm(parsed.data);
+        setForm(nextForm);
+        applyCaseDetail(saved, nextForm);
+      }
+      clearCompileUi();
+      setMessage("已用来源重置执行");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置失败");
     } finally {
       setBusy(false);
     }
@@ -378,20 +580,26 @@ export function AssetsPage() {
       setWarnings(w);
       setYamlBody(formToYamlString(next));
       setView("form");
-      setMessage("已用规则解析填入表单，请核对后保存");
+      setMessage("已用规则解析拆步填入（未转规范句），请核对后保存");
     } catch (err) {
       setError(err instanceof Error ? err.message : "识别失败");
     }
   }
 
-  async function applyPasteLlm(saveAfter = false) {
+  async function applyPasteLlm(saveAfter = false, raw?: string) {
+    const text = (raw ?? pasteText).trim();
+    if (!text) {
+      setError("粘贴内容为空");
+      return;
+    }
     setBusy(true);
     setError(null);
     setMessage(null);
     setWarnings([]);
     try {
+      setPasteText(text);
       const result = await api.generateCase({
-        plainText: pasteText,
+        plainText: text,
         name: form.name.trim() || undefined,
         slug: slugTouched ? form.slug.trim() || undefined : undefined,
         fallbackRules: true,
@@ -406,6 +614,7 @@ export function AssetsPage() {
         const id = String(result.case.id);
         setSelectedId(id);
         setSearchParams({ edit: id }, { replace: true });
+        applyCaseDetail(result.case, result.form);
         await refresh();
       }
       const via =
@@ -414,8 +623,8 @@ export function AssetsPage() {
           : "规则回退";
       setMessage(
         saveAfter
-          ? `已用${via}生成并保存`
-          : `已用${via}填入表单，请核对后保存`,
+          ? `已用${via}转为规范句并保存`
+          : `已用${via}转为规范句，请核对绿/灰后保存`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI 生成失败");
@@ -613,6 +822,8 @@ export function AssetsPage() {
                   <th>名称</th>
                   <th>优先级</th>
                   <th>分组</th>
+                  <th>编译</th>
+                  <th>预览</th>
                   <th>更新</th>
                   <th className="assets-th-actions">操作</th>
                 </tr>
@@ -641,6 +852,17 @@ export function AssetsPage() {
                       </span>
                     </td>
                     <td className="muted">{c.groupKey || "—"}</td>
+                    <td>
+                      <span
+                        className={`compile-status is-${c.compileStatus ?? "uncompiled"}`}
+                      >
+                        {compileStatusLabel(c.compileStatus)}
+                      </span>
+                    </td>
+                    <td className="muted mono">
+                      绿 {c.previewCounts?.playwright ?? 0} · 灰{" "}
+                      {c.previewCounts?.midscene ?? 0}
+                    </td>
                     <td className="muted mono">{formatTime(c.updatedAt)}</td>
                     <td className="assets-td-actions">
                       <button type="button" onClick={() => void openEdit(c.id)}>
@@ -687,7 +909,7 @@ export function AssetsPage() {
       {/* ── Edit / create dialog ── */}
       <dialog
         ref={dialogRef}
-        className="assets-dialog"
+        className={`assets-dialog${candidateSteps ? " is-wide" : ""}`}
         onClose={closeEditor}
         onCancel={(e) => {
           e.preventDefault();
@@ -704,7 +926,7 @@ export function AssetsPage() {
                 </p>
               ) : (
                 <p className="muted settings-sub">
-                  用大白话写步骤；也可从文档粘贴后 AI 填入。
+                  用大白话写步骤；也可从文档粘贴后 AI 转为规范句。
                 </p>
               )}
             </div>
@@ -786,8 +1008,9 @@ export function AssetsPage() {
                 {importMode === "paste" ? (
                   <>
                     <p className="assets-import-lead">
-                      粘贴文档 / Jira 风格步骤表，生成到表单后再核对保存。
+                      粘贴大白话或步骤表。主路径是 AI 按规范句目录改写，再由句式识别标绿/灰。保存后原文会留在「来源正文」，可再次转换。
                     </p>
+                    <p className="assets-import-hint">{CANONICAL_CATALOG_HINT}</p>
                     <textarea
                       value={pasteText}
                       onChange={(e) => setPasteText(e.target.value)}
@@ -802,21 +1025,22 @@ export function AssetsPage() {
                         disabled={busy || !pasteText.trim()}
                         onClick={() => void applyPasteLlm(false)}
                       >
-                        {busy ? "生成中…" : "AI 填入表单"}
+                        {busy ? "生成中…" : "AI 转为规范句"}
                       </button>
                       <button
                         type="button"
                         disabled={busy || !pasteText.trim()}
                         onClick={() => void applyPasteLlm(true)}
                       >
-                        AI 生成并保存
+                        AI 转规范句并保存
                       </button>
                       <button
                         type="button"
                         disabled={busy || !pasteText.trim()}
                         onClick={applyPasteRules}
+                        title="只拆步骤编号和期望结果，不转规范句"
                       >
-                        规则解析
+                        规则解析（只拆步）
                       </button>
                     </div>
                   </>
@@ -902,6 +1126,187 @@ export function AssetsPage() {
 
             {view === "form" ? (
               <div className="assets-form">
+                {!isNew && compileStatus === "source_updated" && !candidateSteps ? (
+                  <div className="compile-banner">
+                    <p>
+                      来源已更新，工作台仍跑旧的执行正文。可按新来源重新编译，或用来源重置执行。
+                    </p>
+                    <div className="compile-banner-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => void runCompile()}
+                      >
+                        按新来源编译
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void resetExecution()}
+                      >
+                        用来源重置执行
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {!isNew && compileStatus !== "source_updated" && !candidateSteps ? (
+                  <div className="compile-toolbar">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runCompile()}
+                    >
+                      {busy ? "编译中…" : "编译步骤"}
+                    </button>
+                    <span className="muted">
+                      {compileStatusLabel(compileStatus)}
+                      {execPolicy === "midscene_only"
+                        ? " · 当前执行策略为全部走视觉"
+                        : ""}
+                    </span>
+                  </div>
+                ) : null}
+                {candidateSteps && compileResult ? (
+                  <div className="compile-candidates">
+                    <div className="compile-toolbar">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => void acceptCompile()}
+                      >
+                        接受编译
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={cancelCompile}
+                      >
+                        取消编译
+                      </button>
+                      <span className="muted">{COMPILE_GREEN_HINT}</span>
+                    </div>
+                    <div className="compile-grid">
+                      <div className="compile-col">
+                        <strong>来源</strong>
+                        {candidateSteps.map((s, i) => {
+                          const src = compileResult.sourceSteps[s.sourceIndex];
+                          return (
+                            <div key={`src-${i}`} className="compile-cell">
+                              {s.splitOffset > 0 ? (
+                                <span className="muted">由上一步拆出</span>
+                              ) : (
+                                <>
+                                  <div>{src?.action || "—"}</div>
+                                  <div className="muted">{src?.expected}</div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="compile-col">
+                        <strong>候选</strong>
+                        {candidateSteps.map((s, i) => {
+                          const gate = compileGate({
+                            key: s.key,
+                            kind: s.kind === "scroll" ? "scroll" : "step",
+                            action: s.action ?? "",
+                            expected: s.expected ?? "",
+                            scrollTarget: s.scrollTarget,
+                            scrollDirection: s.scrollDirection,
+                            scrollType: s.scrollType as CaseFormStep["scrollType"],
+                            scrollDistance: s.scrollDistance,
+                            scrollUntil: s.scrollUntil,
+                          });
+                          return (
+                            <div key={s.key} className="compile-cell">
+                              <textarea
+                                rows={2}
+                                value={s.action ?? ""}
+                                onChange={(e) => {
+                                  const next = [...candidateSteps];
+                                  next[i] = { ...s, action: e.target.value };
+                                  setCandidateSteps(next);
+                                }}
+                              />
+                              <textarea
+                                rows={2}
+                                value={s.expected ?? ""}
+                                onChange={(e) => {
+                                  const next = [...candidateSteps];
+                                  next[i] = { ...s, expected: e.target.value };
+                                  setCandidateSteps(next);
+                                }}
+                              />
+                              <span
+                                className={`assets-step-exec is-${gate.preview.backend}${
+                                  gate.preview.mixed ? " is-mixed" : ""
+                                }`}
+                                title={gate.preview.hint}
+                              >
+                                {gate.preview.label}
+                              </span>
+                              {s.reason ? (
+                                <span className="muted">{s.reason}</span>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="compile-col">
+                        <strong>当前执行</strong>
+                        {compileResult.executionStepCountMismatch ? (
+                          <p className="muted">
+                            步数不同，接受后整份替换
+                          </p>
+                        ) : null}
+                        {compileResult.executionSteps.map((s, i) => (
+                          <div key={`ex-${i}`} className="compile-cell">
+                            <div>{s.action || "—"}</div>
+                            <div className="muted">{s.expected}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+                {!isNew ? (
+                  <details
+                    className="compile-source"
+                    open={sourceOpen}
+                    onToggle={(e) =>
+                      setSourceOpen((e.target as HTMLDetailsElement).open)
+                    }
+                  >
+                    <summary>
+                      来源正文（只读）
+                      {compileStatus === "source_updated" ? " · 来源已更新" : ""}
+                    </summary>
+                    {sourcePlainText ? (
+                      <>
+                        <pre className="compile-source-pre">
+                          {sourcePlainText}
+                        </pre>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy}
+                          onClick={() =>
+                            void applyPasteLlm(false, sourcePlainText)
+                          }
+                        >
+                          {busy ? "生成中…" : "用此原文 AI 转为规范句"}
+                        </button>
+                      </>
+                    ) : sourceYamlBody ? (
+                      <SourceStepsPreview yaml={sourceYamlBody} />
+                    ) : (
+                      <p className="muted">尚无来源正文</p>
+                    )}
+                  </details>
+                ) : null}
                 <div className="assets-form-grid">
                   <label className="field assets-span-2">
                     <span>名称</span>
@@ -995,6 +1400,17 @@ export function AssetsPage() {
                   </div>
                 ) : null}
 
+                {candidateSteps ? (
+                  <button
+                    type="button"
+                    className="compile-toggle-exec"
+                    onClick={() => setExecStepsCollapsed((v) => !v)}
+                  >
+                    {execStepsCollapsed ? "展开执行步骤" : "收起执行步骤"}
+                  </button>
+                ) : null}
+                {candidateSteps && execStepsCollapsed ? null : (
+                <>
                 <div className="assets-steps-head">
                   <div>
                     <strong>步骤</strong>
@@ -1058,7 +1474,9 @@ export function AssetsPage() {
                           });
                           return (
                             <span
-                              className={`assets-step-exec is-${preview.backend}`}
+                              className={`assets-step-exec is-${preview.backend}${
+                                preview.mixed ? " is-mixed" : ""
+                              }`}
                               title={preview.hint}
                             >
                               {preview.label}
@@ -1251,6 +1669,8 @@ export function AssetsPage() {
                     </div>
                   ))}
                 </div>
+                </>
+                )}
               </div>
             ) : null}
           </div>
@@ -1259,14 +1679,14 @@ export function AssetsPage() {
             <button
               className="primary"
               type="button"
-              disabled={busy}
+              disabled={busy || Boolean(candidateSteps)}
               onClick={() => void save()}
             >
               {busy ? "保存中…" : isNew ? "创建用例" : "保存"}
             </button>
             <button
               type="button"
-              disabled={busy || !selectedId}
+              disabled={busy || !selectedId || Boolean(candidateSteps)}
               onClick={() => void runSelected()}
             >
               运行

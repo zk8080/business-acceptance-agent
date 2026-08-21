@@ -12,6 +12,11 @@ export type DateAct =
 
 const VETO = /第一个可见|至少|任意一个|然后|并且|同时/;
 const ISO = String.raw`(\d{4}-\d{2}-\d{2})`;
+
+/** Time-of-day or wall-clock fragment. DateTime / TimePicker is not in catalog. */
+export function hasTimeOfDay(text: string): boolean {
+  return /\d{1,2}:\d{2}(?::\d{2})?/.test(text);
+}
 const QUOTED_RANGE = new RegExp(
   `[「"'【\\[]([^」"'】\\]]{1,40})[」"'】\\]]\\s*开始填\\s*${ISO}\\s*[、,，]\\s*结束填\\s*${ISO}`,
 );
@@ -28,7 +33,7 @@ const QUOTED_SINGLE = new RegExp(
  */
 export function parseDateAct(text: string): DateAct | null {
   const t = text.trim();
-  if (!t || VETO.test(t)) return null;
+  if (!t || VETO.test(t) || hasTimeOfDay(t)) return null;
   const range = t.match(QUOTED_RANGE);
   if (range?.[1] && range[2] && range[3]) {
     const field = normalizeLabelText(range[1]);

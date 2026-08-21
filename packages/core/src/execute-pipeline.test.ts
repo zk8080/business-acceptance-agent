@@ -161,6 +161,7 @@ function recordingRunRepo(): RunRepo & {
     async abortRunning() {
       return 0;
     },
+    async abortRun() {},
   };
 }
 
@@ -239,6 +240,10 @@ describe("runExecuteJob _exec persistence", () => {
       priority: "p1",
       summary: null,
       groupKey: null,
+      sourceYamlBody: null,
+      sourcePlainText: null,
+      sourceFingerprint: null,
+      compiledFromFingerprint: null,
       createdAt: now(),
       updatedAt: now(),
       deletedAt: null,

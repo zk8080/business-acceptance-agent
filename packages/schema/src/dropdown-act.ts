@@ -16,7 +16,7 @@ export interface DropdownAct {
 const VETO =
   /第一个可见|至少两|多个不同|任意一个|所有字段|然后点击|点击「|填写/;
 
-function quotedParts(text: string): string[] {
+export function quotedParts(text: string): string[] {
   return [...text.matchAll(QUOTE)]
     .map((m) => (m[1] ?? "").trim())
     .filter(Boolean);

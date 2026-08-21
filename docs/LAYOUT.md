@@ -58,12 +58,16 @@ business-acceptance-agent/
 │   ├── SPEC.md
 │   ├── DATA.md
 │   ├── LAYOUT.md
-│   └── WORKBENCH-MIDSCENE-CHANGEPLAN.md
+│   ├── WORKBENCH-MIDSCENE-CHANGEPLAN.md
+│   ├── PLAYWRIGHT-FIRST-UIDRIVER.design.md
+│   └── CASE-STEP-COMPILE.design.md
 ├── db/
 │   └── migrations/
 │       ├── 001_initial.sql
 │       ├── 002_case_meta.sql    # priority / summary / group_key
-│       └── 003_cases_source_ref_unique.sql  # Jira source_ref 活跃唯一
+│       ├── 003_cases_source_ref_unique.sql  # Jira source_ref 活跃唯一
+│       ├── 004_cases_compile_source.sql     # 来源 YAML / 编译指纹
+│       └── 005_cases_source_plain_text.sql  # 粘贴原文，供再点 AI 转换
 │
 ├── apps/
 │   ├── daemon/                  # HTTP + JobWorker + composition root
@@ -193,12 +197,13 @@ apps/daemon/src/
 
 - Vite + React。  
 - 页面：**WorkbenchPage**（默认 `/`）、AssetsPage、RunsPage、OverviewPage（会话）、SettingsPage。  
-- **仅** `@baa/api-client` + `@baa/schema`（类型）。  
+- **仅** `@baa/api-client` + `@baa/schema`。schema 可 import **纯函数**（`previewFormStep`、`compileGate`、`canonicalizeFormBody`、`caseYamlToForm`），不是「仅类型」。禁止 data/drivers/tools/skills/core/llm。  
 
 ### 5.4 `packages/schema`（`@baa/schema`）
 
 - Case/Suite YAML 的 Zod 模型。  
-- API DTO（settings、upsert case、generate、run、session）。  
+- API DTO（settings、upsert case、generate、run、session、compile）。  
+- 规范句目录 `canonical-catalog.ts`、句式 `parse*`（含 `list-assert.ts`）、`previewFormStep` / `compileGate`。  
 - **零 IO、零 Node 原生。** Web 可安全依赖。
 
 ### 5.5 `packages/ports`（`@baa/ports`）
@@ -209,7 +214,7 @@ apps/daemon/src/
 ### 5.6 `packages/data`（`@baa/data`）
 
 - better-sqlite3；迁移执行；`Sqlite*Repo`。  
-- artifacts 路径；加载仓根 `db/migrations/*.sql`（含 `002_case_meta`）。  
+- artifacts 路径；加载仓根 `db/migrations/*.sql`（含 `002`–`005`：用例元数据、Jira 唯一、编译来源、粘贴原文）。  
 
 ### 5.7 `packages/drivers`（`@baa/drivers`）
 
@@ -224,12 +229,12 @@ apps/daemon/src/
 
 ### 5.9 `packages/skills`（`@baa/skills`）
 
-- `session_ready` / `verify_case` / `verify_suite` / `generate_case`。  
+- `session_ready` / `verify_case` / `verify_suite` / `generate_case` / `compile-rewrite`。  
 - 固定 playbook；只依赖 tools + ports 类型。  
 
 ### 5.10 `packages/core`（`@baa/core`）
 
-- `JobWorker`、`ExecutePipeline`、应用服务、**`workbench` 聚合**。  
+- `JobWorker`、`ExecutePipeline`、应用服务、**`workbench` 聚合**、`compile-case`。  
 - 领域错误。  
 - **不知道** HTTP 框架细节；由 daemon 调用。  
 

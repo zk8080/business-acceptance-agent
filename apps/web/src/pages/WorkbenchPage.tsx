@@ -172,6 +172,12 @@ function CaseRow({
       <div className="case-item-body">
         <div className="case-item-top">
           <span className="case-item-name">{c.name}</span>
+          {c.compileStatus === "uncompiled" ||
+          c.compileStatus === "source_updated" ? (
+            <span className="compile-status is-source_updated">
+              {c.compileStatus === "uncompiled" ? "未编译" : "来源已更新"}
+            </span>
+          ) : null}
           <span className={priorityClass(c.priority)}>
             {(c.priority ?? "p1").toUpperCase()}
           </span>
@@ -310,8 +316,10 @@ export function WorkbenchPage() {
       ? session.reason || "CDP 未连接"
       : !session.ready
         ? session.reason || "会话未 ready"
-        : data?.paused
-          ? `已暂停（当前步骤跑完后停下）。点「继续」接着跑。`
+        : data?.aborting
+          ? `正在中止（当前步骤结束后停下）`
+          : data?.paused
+          ? `已暂停（当前步骤跑完后停下）。点「继续」接着跑，或点「中止」结束本次运行。`
           : data?.busy
             ? `执行中（job ${data.busyJobId}）`
             : null;
@@ -333,6 +341,16 @@ export function WorkbenchPage() {
       void refresh();
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : "继续失败");
+    }
+  }
+
+  async function abortRun() {
+    try {
+      await api.abortExecute();
+      setActionMsg("已请求中止：当前步骤结束后结束本次运行");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "中止失败");
     }
   }
 
@@ -406,7 +424,9 @@ export function WorkbenchPage() {
             data.driverMode === "midscene" ? (
               <span className="pill bad">Midscene 未配置</span>
             ) : null}
-            {data?.paused ? (
+            {data?.aborting ? (
+              <span className="pill bad">正在中止</span>
+            ) : data?.paused ? (
               <span className="pill warn">已暂停</span>
             ) : data?.busy ? (
               <span className="pill warn pulse">执行中</span>
@@ -454,7 +474,7 @@ export function WorkbenchPage() {
             <span className="btn-run-kicker">Full</span>
             跑全量
           </button>
-          {data?.busy && !data.paused ? (
+          {data?.busy && !data.paused && !data.aborting ? (
             <button
               type="button"
               className="btn-run"
@@ -465,7 +485,7 @@ export function WorkbenchPage() {
               暂停
             </button>
           ) : null}
-          {data?.paused ? (
+          {data?.paused && !data.aborting ? (
             <button
               type="button"
               className="btn-run solid"
@@ -474,6 +494,17 @@ export function WorkbenchPage() {
             >
               <span className="btn-run-kicker">Resume</span>
               继续
+            </button>
+          ) : null}
+          {data?.busy && !data.aborting ? (
+            <button
+              type="button"
+              className="btn-run danger"
+              title="当前步骤跑完后中止本次运行，不再继续后续步骤"
+              onClick={() => void abortRun()}
+            >
+              <span className="btn-run-kicker">Stop</span>
+              中止
             </button>
           ) : null}
           <button

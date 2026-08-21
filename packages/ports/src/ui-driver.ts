@@ -17,6 +17,11 @@ export interface AssertDomField {
    * `*-form-item-has-error` or `*-form-item-explain-error`. Copy is ignored.
    */
   error?: boolean;
+  /**
+   * Label required mark. true/false = has / does not have
+   * `*-form-item-required` (antd/susar asterisk class). Copy is ignored.
+   */
+  required?: boolean;
 }
 
 /** DOM form-label visibility and field state (viewport-independent). */

@@ -115,9 +115,10 @@ const ACT_CORPUS: Array<{
   { n: 14, input: "点击「 保存 」", tryDom: true, ref: "保存" },
   { n: 15, input: "hover「更多」", tryDom: false },
   { n: 16, input: "双击「行」", tryDom: false },
-  { n: 17, input: "点击「确定」按钮", tryDom: false },
+  { n: 17, input: "点击「确定」按钮", tryDom: true, ref: "确定" },
   { n: 18, input: "点击「显示」", tryDom: true, ref: "显示" },
   { n: 19, input: "点击「更多字段」", tryDom: true, ref: "更多字段" },
+  { n: 20, input: "点击「搜索图标」", tryDom: true, ref: "搜索图标" },
 ];
 
 describe("looseNameRe / literalClickInstruction", () => {

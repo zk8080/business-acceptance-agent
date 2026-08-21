@@ -1,7 +1,10 @@
 import type { Locator, Page } from "playwright-core";
 import {
+  isSearchInputField,
+  isSearchSubmitRef,
   parseFieldStateAssert,
   type FieldStateAssert,
+  type ListFilterAssert,
 } from "@baa/schema";
 import {
   findFieldControl,
@@ -17,7 +20,7 @@ const QUOTE_ALL = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g;
 
 /** Whole-sentence v1 click: verb + one quoted name, nothing else. */
 const ACT_CLICK =
-  /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/;
+  /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:按钮|链接)?\s*$/;
 
 const ACT_VETO_COMPOSE = /然后|接着|同时|之后|并且|打开并|搜索并选择/;
 const ACT_VETO_PLAN = /如果|任意|大概|附近|看起来|应该是/;
@@ -196,11 +199,12 @@ export function literalClickInstruction(ref: string): string {
 
 const OVERLAY_SEL =
   "[class*='modal-mask'], [class*='modal-wrap'], [class*='drawer-mask'], [class*='drawer-wrap']";
+const DISMISS_TIMEOUT_MS = 15_000;
 
 /** Wait until antd/susar modal mask & dialog are gone. Does not throw. */
 export async function waitModalOverlayGone(
   page: Page,
-  timeoutMs = 8_000,
+  timeoutMs = DISMISS_TIMEOUT_MS,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -217,6 +221,322 @@ export async function waitModalOverlayGone(
     if (overlays === 0 && dialogs === 0) return;
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+async function visibleModalCount(page: Page): Promise<number> {
+  const overlays = await page
+    .locator(OVERLAY_SEL)
+    .filter({ visible: true })
+    .count()
+    .catch(() => 0);
+  const dialogs = await page
+    .getByRole("dialog")
+    .filter({ visible: true })
+    .count()
+    .catch(() => 0);
+  return overlays + dialogs;
+}
+
+/** Assert 弹窗关闭: wait then throw if a dialog/mask is still up. */
+export async function waitModalClosed(
+  page: Page,
+  timeoutMs = DISMISS_TIMEOUT_MS,
+): Promise<void> {
+  await waitModalOverlayGone(page, timeoutMs);
+  if ((await visibleModalCount(page)) > 0) {
+    throw new Error("弹窗应关闭，仍有可见弹窗或遮罩");
+  }
+}
+
+const TOAST_SEL =
+  "[class*='-message-notice'], [class*='-notification-notice'], [class$='-message'], [class*='-message '], [role='alert']";
+
+/** Assert 提示「文案」: antd/susar message / notification. */
+export async function waitToastVisible(
+  page: Page,
+  text: string,
+  timeoutMs = DISMISS_TIMEOUT_MS,
+): Promise<void> {
+  const want = text.trim();
+  if (!want) throw new Error("提示文案为空");
+  const loc = page.locator(TOAST_SEL).filter({ hasText: want });
+  try {
+    await loc
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: "visible", timeout: timeoutMs });
+  } catch {
+    throw new Error(`未出现提示「${want}」`);
+  }
+}
+
+type TableWalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  parentElement: TableWalkEl | null;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (s: string) => Iterable<TableWalkEl>;
+  querySelector: (s: string) => TableWalkEl | null;
+};
+
+type FirstRowHit = { value: string; rowLabel: string };
+
+type TableColumnHit = { values: string[]; firstRowLabel: string };
+
+async function readTableColumnOnce(
+  page: Page,
+  column: string,
+): Promise<TableColumnHit[]> {
+  return page
+    .locator("body")
+    .evaluate(
+      (root: TableWalkEl, col: string) => {
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const vis = (el: TableWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const token = (el: TableWalkEl, re: RegExp) => {
+          for (const c of el.classList) {
+            if (re.test(c)) return true;
+          }
+          return false;
+        };
+        const insideHeader = (el: TableWalkEl) => {
+          let p: TableWalkEl | null = el;
+          while (p) {
+            if (token(p, /(^|-)table-header$/)) return true;
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const want = norm(col);
+        let containers = [...root.querySelectorAll("*")].filter(
+          (el) => vis(el) && token(el, /(^|-)table-container$/),
+        );
+        if (containers.length === 0) {
+          containers = [...root.querySelectorAll("*")].filter(
+            (el) => vis(el) && token(el, /(^|-)table$/),
+          );
+        }
+        const hits: TableColumnHit[] = [];
+        for (const box of containers) {
+          const headRoot =
+            box.querySelector("[class$='-table-thead']") ||
+            box.querySelector("thead");
+          if (!headRoot) continue;
+          const headers = [...headRoot.querySelectorAll("th")].map((th) =>
+            norm(String(th.textContent || "")),
+          );
+          const idx = headers.findIndex((h) => h === want);
+          if (idx < 0) continue;
+          if (headers.filter((h) => h === want).length > 1) continue;
+          const bodies = [...box.querySelectorAll("tbody")].filter(
+            (tb) => !insideHeader(tb),
+          );
+          const bodyRoot = bodies[0];
+          if (!bodyRoot) continue;
+          const rows = [...bodyRoot.querySelectorAll("tr")].filter((tr) => {
+            if (token(tr, /measure-row$/) || token(tr, /placeholder$/)) {
+              return false;
+            }
+            return token(tr, /(^|-)table-row$/);
+          });
+          const values: string[] = [];
+          let firstRowLabel = "";
+          for (const row of rows) {
+            const cells = [...row.querySelectorAll("td")].filter(
+              (td) => td.parentElement === row,
+            );
+            const cell = cells[idx];
+            if (!cell) continue;
+            const text = String(cell.textContent || "")
+              .replace(/\s+/g, " ")
+              .trim();
+            values.push(text);
+            if (!firstRowLabel) {
+              firstRowLabel = String(cells[0]?.textContent || "")
+                .replace(/\s+/g, " ")
+                .trim();
+            }
+          }
+          hits.push({ values, firstRowLabel });
+        }
+        return hits;
+      },
+      column,
+      { timeout: 2_000 },
+    )
+    .catch(() => [] as TableColumnHit[]);
+}
+
+async function readFirstRowCellOnce(
+  page: Page,
+  column: string,
+): Promise<FirstRowHit[]> {
+  const tables = await readTableColumnOnce(page, column);
+  return tables
+    .filter((t) => t.values.length > 0)
+    .map((t) => ({
+      value: t.values[0] ?? "",
+      rowLabel: t.firstRowLabel,
+    }));
+}
+
+/**
+ * First data row under an exact header. Uses the scroll body's tbody, not
+ * the header measure tbody. Waits for list refresh after save.
+ */
+export async function assertFirstRowCell(
+  page: Page,
+  column: string,
+  value: string,
+  timeoutMs = DISMISS_TIMEOUT_MS,
+): Promise<void> {
+  const wantCol = column.trim();
+  const wantVal = value.trim();
+  const normWant = wantVal.replace(/\s+/g, "");
+  const deadline = Date.now() + timeoutMs;
+  let last: FirstRowHit[] = [];
+  while (Date.now() <= deadline) {
+    const hits = await readFirstRowCellOnce(page, wantCol);
+    last = hits;
+    const values = [
+      ...new Set(hits.map((h) => h.value.replace(/\s+/g, ""))),
+    ];
+    if (values.length === 1 && values[0] === normWant) return;
+    if (values.length > 1) {
+      throw new Error(
+        `列表第一行「${wantCol}」匹配到多个表格，未猜测（${hits
+          .map((h) => `${h.value || "(空)"}/${h.rowLabel || "?"}`)
+          .join("、")}）`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const got = last[0];
+  if (!got) {
+    throw new Error(`未找到列表第一行「${wantCol}」`);
+  }
+  throw new Error(
+    `列表第一行「${wantCol}」应为「${wantVal}」，实际为「${got.value || "(空)"}」` +
+      (got.rowLabel ? `（该行「${got.rowLabel}」）` : ""),
+  );
+}
+
+function cellHasNeedle(cell: string, needle: string): boolean {
+  const c = cell.replace(/\s+/g, "");
+  const n = needle.replace(/\s+/g, "");
+  return n.length > 0 && c.includes(n);
+}
+
+async function readActivePageOnce(
+  page: Page,
+): Promise<number | "miss" | "ambiguous"> {
+  const loc = page.locator(
+    "[class$='-pagination-item-active'], [class*='-pagination-item-active ']",
+  );
+  const n = await loc.filter({ visible: true }).count().catch(() => 0);
+  if (n === 0) return "miss";
+  if (n > 1) return "ambiguous";
+  const text = (
+    await loc
+      .filter({ visible: true })
+      .first()
+      .evaluate((el: { textContent: string | null }) => el.textContent || "", undefined, {
+        timeout: 800,
+      })
+      .catch(() => "")
+  ).replace(/\s+/g, "");
+  const pageNo = Number.parseInt(text, 10);
+  return Number.isInteger(pageNo) && pageNo > 0 ? pageNo : "miss";
+}
+
+/**
+ * Catalog 列表「列」均含 / 不只含 / 分页在第 N 页.
+ * Unique table header; no .first(). Polls until match or timeout.
+ */
+export async function assertListFilter(
+  page: Page,
+  spec: ListFilterAssert,
+  timeoutMs = DISMISS_TIMEOUT_MS,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let last = "未找到列表或分页";
+  while (Date.now() <= deadline) {
+    try {
+      if (spec.contains) {
+        const hits = await readTableColumnOnce(page, spec.contains.column);
+        if (hits.length > 1) {
+          throw new Error(
+            `列表「${spec.contains.column}」匹配到多个表格，未猜测`,
+          );
+        }
+        const values = hits[0]?.values ?? [];
+        if (values.length === 0) {
+          last = `未找到列表「${spec.contains.column}」`;
+        } else if (spec.contains.mode === "all") {
+          const bad = values.filter(
+            (v) => !cellHasNeedle(v, spec.contains!.needle),
+          );
+          if (bad.length > 0) {
+            last =
+              `列表「${spec.contains.column}」均应含「${spec.contains.needle}」，` +
+              `实际含「${[...new Set(bad)].join("」「")}」`;
+          } else {
+            last = "";
+          }
+        } else {
+          const ok = values.some((v) => !cellHasNeedle(v, spec.contains!.needle));
+          if (!ok) {
+            last =
+              `列表「${spec.contains.column}」应不只含「${spec.contains.needle}」，` +
+              `实际 ${values.length} 行均含`;
+          } else {
+            last = "";
+          }
+        }
+        if (last) {
+          await new Promise((r) => setTimeout(r, 50));
+          continue;
+        }
+      }
+      if (spec.page != null) {
+        const got = await readActivePageOnce(page);
+        if (got === "ambiguous") {
+          throw new Error(`匹配到多个分页页码，未猜测`);
+        }
+        if (got === "miss") {
+          last = `未找到分页页码`;
+          await new Promise((r) => setTimeout(r, 50));
+          continue;
+        }
+        if (got !== spec.page) {
+          last = `分页应在第 ${spec.page} 页，实际为第 ${got} 页`;
+          await new Promise((r) => setTimeout(r, 50));
+          continue;
+        }
+      }
+      return;
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes("多个表格") || err.message.includes("多个分页"))
+      ) {
+        throw err;
+      }
+      last = err instanceof Error ? err.message : String(err);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(
+    `${last}。写成「列表「名称」均含「关键字」」或「列表「名称」不只含「关键字」」；分页写成「分页在第 1 页」；找不到或重名不会回退视觉模型。`,
+  );
 }
 
 export function isDismissControlRef(ref: string): boolean {
@@ -356,6 +676,9 @@ export async function tryCheckboxCheck(
 }
 
 export async function tryQuotedClick(page: Page, ref: string): Promise<DomAttempt> {
+  if (isSearchSubmitRef(ref)) {
+    return trySearchSubmit(page);
+  }
   const roots = await preferredClickRoots(page);
   const pageRootIndex = roots.length - 1;
   let sawAmbiguous = false;
@@ -498,6 +821,197 @@ export async function tryFillTarget(
     } catch {
       return "miss";
     }
+  }
+}
+
+type TextEl = {
+  tagName: string;
+  readOnly?: boolean;
+  disabled?: boolean;
+  classList: Iterable<string>;
+  parentElement: TextEl | null;
+  getAttribute: (name: string) => string | null;
+};
+
+/** True only for a writable input/textarea that is not a Select or DatePicker. */
+async function isEditablePlainInput(loc: Locator): Promise<boolean> {
+  return loc
+    .evaluate((el: TextEl) => {
+      const ends = (node: TextEl, re: RegExp) => {
+        for (const c of node.classList) {
+          if (re.test(c)) return true;
+        }
+        return false;
+      };
+      let n: TextEl | null = el;
+      for (let i = 0; i < 8 && n; i++) {
+        if (ends(n, /(^|-)select$/) || ends(n, /(^|-)picker$/)) return false;
+        n = n.parentElement;
+      }
+      const tag = (el.tagName || "").toUpperCase();
+      if (tag !== "INPUT" && tag !== "TEXTAREA") return false;
+      if (el.readOnly || el.disabled) return false;
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      if (
+        type === "hidden" ||
+        type === "checkbox" ||
+        type === "radio" ||
+        type === "file" ||
+        type === "button" ||
+        type === "submit" ||
+        type === "reset"
+      ) {
+        return false;
+      }
+      return true;
+    }, undefined, { timeout: 800 })
+    .catch(() => false);
+}
+
+async function firstUniqueEditable(
+  loc: Locator,
+): Promise<Locator | "miss" | "ambiguous"> {
+  const vis = loc.filter({ visible: true });
+  const n = await vis.count().catch(() => 0);
+  if (n === 0) return "miss";
+  if (n > 1) return "ambiguous";
+  const one = vis.first();
+  if (!(await isEditablePlainInput(one))) return "miss";
+  return one;
+}
+
+/**
+ * List-page search: antd Input.Search / searchbox / 请输入 placeholder.
+ * Not Select's inner type=search (those sit inside *-select).
+ */
+async function findSearchInput(
+  root: Locator,
+): Promise<Locator | "miss" | "ambiguous"> {
+  const cands = [
+    root.locator(
+      "[class*='-input-search'] input:not([type=hidden]):not([type=checkbox])",
+    ),
+    root.getByRole("searchbox"),
+    root.locator(
+      "input[placeholder*='请输入']:not([type=hidden]):not([type=checkbox])",
+    ),
+    root.locator(
+      "input[placeholder*='搜索']:not([type=hidden]):not([type=checkbox])",
+    ),
+  ];
+  let sawAmbiguous = false;
+  for (const loc of cands) {
+    const hit = await firstUniqueEditable(loc);
+    if (hit === "ambiguous") {
+      sawAmbiguous = true;
+      continue;
+    }
+    if (hit !== "miss") return hit;
+  }
+  return sawAmbiguous ? "ambiguous" : "miss";
+}
+
+async function findInputByPlaceholder(
+  root: Locator,
+  field: string,
+): Promise<Locator | "miss" | "ambiguous"> {
+  const exact = await firstUniqueEditable(
+    root.getByPlaceholder(field, { exact: true }),
+  );
+  if (exact !== "miss") return exact;
+  return firstUniqueEditable(root.getByPlaceholder(field, { exact: false }));
+}
+
+/**
+ * Canonical 将「名称」输入为「…」 / 将「搜索框」输入为「…」 / 将「描述」清空.
+ * Form-item first; 搜索框 uses the list search widget; then placeholder.
+ * Fill only — submitting search is 点击「搜索图标」.
+ */
+export async function tryTextInputFill(
+  page: Page,
+  field: string,
+  text: string,
+): Promise<DomAttempt> {
+  const root = await dialogOrBody(page);
+  let control: Locator | "miss" | "ambiguous" = "miss";
+  if (isSearchInputField(field)) {
+    control = await findSearchInput(root);
+  } else {
+    try {
+      const found = await findFieldControl(root, field);
+      control = (await isEditablePlainInput(found)) ? found : "miss";
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("多个")) return "ambiguous";
+      control = "miss";
+    }
+    if (control === "miss") {
+      control = await findInputByPlaceholder(root, field);
+    }
+  }
+  if (control === "miss" || control === "ambiguous") return control;
+  try {
+    await control.fill(text, { timeout: 3_000 });
+    return "ok";
+  } catch {
+    if (text !== "") return "miss";
+    try {
+      await control.clear({ timeout: 3_000 });
+      return "ok";
+    } catch {
+      return "miss";
+    }
+  }
+}
+
+/**
+ * 点击「搜索图标」: unique Input.Search button / suffix icon, else Enter
+ * in the unique search input. Not a button whose name is 「搜索图标」.
+ */
+async function trySearchSubmit(page: Page): Promise<DomAttempt> {
+  const dialogs = page.getByRole("dialog").filter({ visible: true });
+  const roots: Locator[] = [];
+  if ((await dialogs.count().catch(() => 0)) > 0) {
+    roots.push(dialogs.first());
+  }
+  roots.push(page.locator("body"));
+  let sawAmbiguous = false;
+  for (const root of roots) {
+    const hit = await searchSubmitInRoot(root);
+    if (hit === "ok") return "ok";
+    if (hit === "ambiguous") sawAmbiguous = true;
+  }
+  return sawAmbiguous ? "ambiguous" : "miss";
+}
+
+async function searchSubmitInRoot(root: Locator): Promise<DomAttempt> {
+  const button = await firstUnique([
+    root.locator("[class*='-input-search-button']"),
+    root.locator("[class*='-input-search']").locator("button, [role='button']"),
+  ]);
+  if (button === "ambiguous") return "ambiguous";
+  if (button !== "miss") {
+    await clickLocated(button, true);
+    return "ok";
+  }
+  const icon = await firstUnique([
+    root.locator("[class*='-input-search'] [class*='icon-search']"),
+    root.locator("[class*='-input-search'] [aria-label='search']"),
+    root.locator("[class*='-input-search'] [aria-label='搜索']"),
+  ]);
+  if (icon === "ambiguous") return "ambiguous";
+  if (icon !== "miss") {
+    await clickLocated(icon, true);
+    return "ok";
+  }
+  const input = await findSearchInput(root);
+  if (input === "ambiguous") return "ambiguous";
+  if (input === "miss") return "miss";
+  try {
+    await input.press("Enter", { timeout: 3_000 });
+    return "ok";
+  } catch {
+    return "miss";
   }
 }
 

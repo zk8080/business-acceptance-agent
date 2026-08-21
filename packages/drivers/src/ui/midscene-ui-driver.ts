@@ -20,7 +20,13 @@ import {
   parseDateAct,
   parseDomAssertAct,
   parseDropdownAct,
+  parseDialogFieldsAssert,
+  parseDismissResultAssert,
+  parseFirstRowAssert,
   parseFieldStateAssert,
+  parseInputAct,
+  parseListFilterAssert,
+  isSearchSubmitRef,
 } from "@baa/schema";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
@@ -32,6 +38,7 @@ import {
   routeInputTarget,
   routeWaitFor,
   tryFillTarget,
+  tryTextInputFill,
   tryDropdownSelect,
   tryDateFill,
   tryDateRangeFill,
@@ -39,7 +46,11 @@ import {
   tryQuotedClick,
   tryUrlWait,
   tryVisibilityWait,
+  waitModalClosed,
   waitModalOverlayGone,
+  waitToastVisible,
+  assertFirstRowCell,
+  assertListFilter,
 } from "./locators.js";
 import {
   resolveHighConfidenceScrollContainer,
@@ -169,15 +180,93 @@ export class MidsceneUiDriver implements UiDriver {
     try {
       const field = parseFieldStateAssert(params.instruction);
       if (field?.name) {
-        await runAssertDom(this.requirePage(), {
-          mustShow: [field.name],
-          fields: [field],
-        });
         exec = {
           backend: "playwright",
           modelCalls: 0,
           strategy: "field-state",
         };
+        await runAssertDom(this.requirePage(), {
+          mustShow: [field.name],
+          fields: [field],
+        });
+        return;
+      }
+      const dialog = parseDialogFieldsAssert(params.instruction);
+      if (dialog) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "dialog-fields",
+        };
+        await runAssertDom(this.requirePage(), {
+          ...(dialog.scope ? { scope: dialog.scope } : {}),
+          mustShow: dialog.fields.map((f) => f.name),
+          fields: dialog.fields,
+        });
+        return;
+      }
+      const dismiss = parseDismissResultAssert(params.instruction);
+      if (dismiss) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "dismiss-result",
+        };
+        const page = this.requirePage();
+        const waits: Promise<void>[] = [];
+        if (dismiss.closeDialog) waits.push(waitModalClosed(page));
+        if (dismiss.toast) waits.push(waitToastVisible(page, dismiss.toast));
+        await Promise.all(waits);
+        if (dismiss.remainder) {
+          const row = parseFirstRowAssert(dismiss.remainder);
+          if (row) {
+            exec = {
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "first-row",
+            };
+            await assertFirstRowCell(page, row.column, row.value);
+            return;
+          }
+          exec = {
+            backend: "playwright_then_midscene",
+            modelCalls: 0,
+            strategy: "dismiss-result",
+          };
+          if (this.execPolicy !== "playwright_first") {
+            exec = await this.assertMidsceneOnly(
+              { instruction: dismiss.remainder },
+              exec,
+            );
+            return;
+          }
+          exec = await this.assertPlaywrightFirst(
+            { instruction: dismiss.remainder },
+            exec,
+          );
+        }
+        return;
+      }
+      const firstRow = parseFirstRowAssert(params.instruction);
+      if (firstRow) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "first-row",
+        };
+        const page = this.requirePage();
+        await waitModalClosed(page);
+        await assertFirstRowCell(page, firstRow.column, firstRow.value);
+        return;
+      }
+      const listFilter = parseListFilterAssert(params.instruction);
+      if (listFilter) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "list-filter",
+        };
+        await assertListFilter(this.requirePage(), listFilter);
         return;
       }
       if (this.execPolicy !== "playwright_first") {
@@ -525,6 +614,40 @@ export class MidsceneUiDriver implements UiDriver {
       );
     }
 
+    const typed = parseInputAct(instruction);
+    if (typed) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      const strategy = typed.text === "" ? "text-clear" : "text-input";
+      try {
+        attempt = await tryTextInputFill(
+          this.requirePage(),
+          typed.field,
+          typed.text,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy,
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = strategy;
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      const why =
+        attempt === "ambiguous"
+          ? `匹配到多个「${typed.field}」输入框，未猜测`
+          : `未找到可编辑的「${typed.field}」输入框（下拉/日期请用选择为或填 YYYY-MM-DD）`;
+      throw new Error(
+        `${why}。写成「将「名称」输入为「文案」」、「将「搜索框」输入为「文案」」或「将「描述」清空」；找不到或重名不会回退视觉模型。`,
+      );
+    }
+
     const routed = routeAct(instruction);
     if (!routed.tryDom) {
       return this.actMidsceneOnly(instruction, exec);
@@ -549,6 +672,12 @@ export class MidsceneUiDriver implements UiDriver {
       attempt === "ambiguous"
         ? `匹配到多个「${routed.ref}」，未猜测`
         : `未找到可点击的「${routed.ref}」`;
+    if (isSearchSubmitRef(routed.ref)) {
+      throw new Error(
+        `${why}。写成「点击「搜索图标」」会点列表 Input.Search 的按钮或图标；` +
+          `「将「搜索框」输入为「文案」」只填不提交。找不到或重名不会回退视觉模型。`,
+      );
+    }
     throw new Error(
       `${why}。这是精确单击，只找按钮/链接/勾选框，不会回退视觉模型。` +
         `若要点 checkbox，请写「勾选「${routed.ref}」」。`,

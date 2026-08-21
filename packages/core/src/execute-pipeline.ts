@@ -330,6 +330,12 @@ export async function runExecuteJob(
             status: "skipped",
             finishedAt: nowIso(),
           });
+        } else if (event.status === "aborted") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "aborted",
+            errorMessage: event.errorMessage ?? "用户中止",
+            finishedAt: nowIso(),
+          });
         }
       },
       onStep: async (caseIndex, event) => {
@@ -400,6 +406,10 @@ export async function runExecuteJob(
     } catch {
       /* ignore finalize errors */
     }
+  }
+
+  if (suiteResult.aborted) {
+    await deps.runs.abortRun(run.id, "用户中止");
   }
 
   const runCases = await deps.runs.listRunCases(run.id);
@@ -513,13 +523,19 @@ export async function runExecuteJob(
     stepBackendCounts,
   };
 
+  const runStatus = suiteResult.aborted
+    ? "aborted"
+    : suiteResult.passed
+      ? "passed"
+      : "failed";
+
   const { artifactsPath, reportSummaryPath } = writeRunJson(
     deps.artifactsDir,
     run.id,
     {
       runId: run.id,
       jobId,
-      status: suiteResult.passed ? "passed" : "failed",
+      status: runStatus,
       target: resolved.targetSnapshot,
       session: session.status,
       driverMode: ui.driverMode,
@@ -529,13 +545,29 @@ export async function runExecuteJob(
   );
 
   await deps.runs.update(run.id, {
-    status: suiteResult.passed ? "passed" : "failed",
+    status: runStatus,
     summaryJson: JSON.stringify(summary),
     artifactsPath,
     reportSummaryPath,
     reportMidscenePath,
     finishedAt: nowIso(),
   });
+
+  if (suiteResult.aborted) {
+    await deps.jobs.transition(jobId, "running", "aborted", {
+      errorCode: "EXECUTE_ABORTED",
+      errorMessage: "用户中止",
+      resultJson: JSON.stringify({
+        runId: run.id,
+        passed: false,
+        aborted: true,
+        driverMode: ui.driverMode,
+        reportMidscenePath,
+      }),
+      finishedAt: nowIso(),
+    });
+    return;
+  }
 
   await deps.jobs.transition(jobId, "running", "succeeded", {
     resultJson: JSON.stringify({

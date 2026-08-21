@@ -1024,6 +1024,11 @@ pre {
   color: var(--ink);
 }
 
+.assets-dialog.is-wide {
+  width: max(720px, min(calc(100vw - 2.5rem), 1440px));
+  max-height: min(94vh, 980px);
+}
+
 .assets-dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
 }
@@ -1085,6 +1090,89 @@ pre {
 .assets-dialog .settings-toast,
 .assets-dialog .assets-warnings {
   margin: 0.55rem 1rem 0;
+}
+
+.compile-status {
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.compile-status.is-source_updated {
+  color: #b45309;
+}
+.compile-toolbar,
+.compile-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.compile-banner {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+}
+.compile-banner p {
+  margin: 0;
+  flex: 1 1 16rem;
+}
+.compile-banner-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.compile-source {
+  margin: 0 0 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  padding: 0.4rem 0.65rem;
+}
+.compile-source-steps {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.2rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.compile-source-pre {
+  max-height: 12rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+.compile-source-steps {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.2rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.compile-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+.compile-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.compile-cell {
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.compile-cell textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 0.8rem;
+}
+.compile-toggle-exec {
+  margin-bottom: 0.5rem;
 }
 
 .assets-head {
@@ -1563,6 +1651,12 @@ pre {
   border: 1px solid var(--line-soft);
 }
 
+.assets-step-exec.is-mixed {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: none;
+}
+
 .assets-import-modes {
   display: flex;
   gap: 0.35rem;
@@ -1889,6 +1983,21 @@ pre {
 .btn-run.solid .btn-run-kicker {
   opacity: 0.85;
   color: #dbeafe;
+}
+
+.btn-run.danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.btn-run.danger:hover:not(:disabled) {
+  border-color: #f87171;
+  background: #fee2e2;
+}
+
+.btn-run.danger .btn-run-kicker {
+  color: #b91c1c;
 }
 
 .btn-icon {

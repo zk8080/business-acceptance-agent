@@ -3,6 +3,8 @@ import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
 import { parseCheckboxAct } from "./checkbox-act.js";
 import { parseDateAct } from "./date-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
+import { parseInputAct } from "./input-act.js";
+import { parseListFilterAssert, rewriteOralListFilter } from "./list-assert.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
 const QUOTE_ALL = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g;
@@ -12,7 +14,7 @@ const FIELD_ERROR_SKIP_NAME = /^(必填|请选择|请输入|不能为空)$/;
 const FIELD_ERROR_COMPOSE = /然后点击|接着点击|点击「/;
 const LOCKED = /只读|不可改|不可修改|不能改|不能修改|禁用|disabled|readonly/i;
 const ACT_CLICK =
-  /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/;
+  /^(点击|点开|单击|按下)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:按钮|链接)?\s*$/;
 const ACT_CLICK_BARE = /^(点击|点开|单击|按下)\s*([^\s「"'【\[\]]{1,12})\s*$/;
 const ACT_VETO = /然后|接着|同时|之后|并且|打开并|搜索并选择|下拉|字典|筛选/;
 const QUOTED_VISIBLE =
@@ -30,6 +32,13 @@ export interface FieldStateAssert {
   disabled?: boolean;
   readonly?: boolean;
   error?: boolean;
+  /** Label required mark (`*-form-item-required`), not validation error class. */
+  required?: boolean;
+}
+
+export interface DialogFieldsAssert {
+  scope?: string;
+  fields: FieldStateAssert[];
 }
 
 export type StepPreviewBackend = "playwright" | "midscene";
@@ -40,6 +49,8 @@ export interface StepPreview {
   hint: string;
   /** True when save-time rewrite can turn a VL assert into DOM. */
   canRewrite?: boolean;
+  /** Action and expected disagree (card stays grey for compileGate). */
+  mixed?: boolean;
 }
 
 export function normalizeLabelText(text: string): string {
@@ -72,6 +83,254 @@ export function parseFieldErrorAsserts(text: string): FieldStateAssert[] | null 
     out.push({ name, error });
   }
   return out.length ? out : null;
+}
+
+const REQUIRED_MARK_VETO =
+  /然后|接着|并且|提示成功|弹窗关闭|关闭弹窗|校验失败|变红|下方提示|提示必填|字段为/;
+const REQUIRED_SCOPE_PREFIX =
+  /^[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*弹窗[：:]/;
+const REQUIRED_MARK_GROUP =
+  /((?:[「"'【\[]([^」"'】\]]{1,40})[」"'】\]][、，,]?\s*)+)(必填|选填|可选)/g;
+const ORAL_DIALOG_FIELDS_HEAD =
+  /^(?:弹出|出现|显示)\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*弹窗[，,。]?\s*(?:可见[，,。]?)?(?:字段为[：:]?|字段[：:])\s*(.+)$/;
+const ORAL_DIALOG_FIELD_BIT =
+  /^(?:[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]|([^（() ]{1,40}))\s*[（(](必填|选填|可选)[）)]$/;
+
+/**
+ * Catalog: 「名称」、「导出类型」、「化合物」必填；「描述」选填
+ * Optional scope prefix: 「新增」弹窗：…
+ * Required/optional is the label asterisk class, not 校验失败.
+ */
+export function parseRequiredMarkAsserts(
+  text: string,
+): DialogFieldsAssert | null {
+  let t = text.trim().replace(/[。；;]+$/g, "");
+  if (!t || REQUIRED_MARK_VETO.test(t) || FIELD_ERROR_COMPOSE.test(t)) {
+    return null;
+  }
+  if (/^(?:弹出|出现|显示)\s*[「"'【\[]/.test(t)) return null;
+
+  let scope: string | undefined;
+  const prefix = t.match(REQUIRED_SCOPE_PREFIX);
+  if (prefix?.[1]) {
+    scope = normalizeLabelText(prefix[1]);
+    if (!scope) return null;
+    t = t.slice(prefix[0].length).trim();
+  }
+  if (!t) return null;
+
+  const fields: FieldStateAssert[] = [];
+  const seen = new Set<string>();
+  let last = 0;
+  const re = new RegExp(REQUIRED_MARK_GROUP.source, "g");
+  for (const m of t.matchAll(re)) {
+    const at = m.index ?? 0;
+    const gap = t.slice(last, at).replace(/[；;、，,\s]+/g, "");
+    if (gap) return null;
+    const chunk = m[1] ?? "";
+    const names = [
+      ...chunk.matchAll(/[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g),
+    ]
+      .map((q) => normalizeLabelText(q[1] ?? ""))
+      .filter((n) => n && !FIELD_ERROR_SKIP_NAME.test(n));
+    if (!names.length) return null;
+    const required = m[3] === "必填";
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      fields.push({ name, required });
+    }
+    last = at + m[0].length;
+  }
+  if (!fields.length) return null;
+  const tail = t.slice(last).replace(/[；;。、，,\s]+/g, "");
+  if (tail) return null;
+  return { ...(scope ? { scope } : {}), fields };
+}
+
+function formatRequiredMarkPlain(
+  scope: string | undefined,
+  fields: Array<{ name: string; required?: boolean }>,
+): string | null {
+  if (!fields.length) return null;
+  if (fields.some((f) => !f.name.trim() || f.required === undefined)) {
+    return null;
+  }
+  const req = fields
+    .filter((f) => f.required === true)
+    .map((f) => `「${f.name.trim()}」`);
+  const opt = fields
+    .filter((f) => f.required === false)
+    .map((f) => `「${f.name.trim()}」`);
+  if (req.length + opt.length !== fields.length) return null;
+  const parts: string[] = [];
+  if (req.length) parts.push(`${req.join("、")}必填`);
+  if (opt.length) parts.push(`${opt.join("、")}选填`);
+  const body = parts.join("；");
+  const title = (scope ?? "").trim();
+  return title ? `「${title}」弹窗：${body}` : body;
+}
+
+/**
+ * 弹出「新增」弹窗，字段为：名称（必填）、描述（选填）
+ * → 「新增」弹窗：「名称」必填；「描述」选填
+ * Authoring light-promote only; catalog parse does not accept this oral form.
+ */
+export function rewriteOralFieldMarks(text: string): string | null {
+  const t = text.trim().replace(/[。；;]+$/g, "");
+  if (!t || FIELD_ERROR_COMPOSE.test(t)) return null;
+  if (/然后|接着|并且|提示成功|弹窗关闭|关闭弹窗/.test(t)) return null;
+  const head = t.match(ORAL_DIALOG_FIELDS_HEAD);
+  if (!head?.[1] || !head[2]) return null;
+  const scope = normalizeLabelText(head[1]);
+  if (!scope) return null;
+  const parts = head[2]
+    .split(/[、，,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0 || parts.length > 24) return null;
+  const fields: FieldStateAssert[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const bit = part.match(ORAL_DIALOG_FIELD_BIT);
+    if (!bit) return null;
+    const name = normalizeLabelText(bit[1] || bit[2] || "");
+    if (!name || FIELD_ERROR_SKIP_NAME.test(name)) return null;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const mark = bit[3];
+    fields.push({
+      name,
+      required: mark === "必填",
+    });
+  }
+  return formatRequiredMarkPlain(scope, fields);
+}
+
+/** Catalog first; oral 弹出…字段为 is rewritten then parsed (存量仍走 PW). */
+export function parseDialogFieldsAssert(
+  text: string,
+): DialogFieldsAssert | null {
+  const catalog = parseRequiredMarkAsserts(text);
+  if (catalog) return catalog;
+  const rewritten = rewriteOralFieldMarks(text);
+  if (!rewritten) return null;
+  return parseRequiredMarkAsserts(rewritten);
+}
+
+export interface DismissResultAssert {
+  closeDialog: boolean;
+  toast?: string;
+  /** Leftover business prose still goes VL. */
+  remainder?: string;
+}
+
+const TOAST_HINT =
+  /^提示\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:[，,、]\s*(.*))?$/;
+const LIST_FIRST_ROW = /(?:列表|表格)第一行/;
+
+function extractToastPhrase(text: string): string | undefined {
+  const quoted = text.match(
+    /提示\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/,
+  );
+  if (quoted?.[1]) return quoted[1].trim();
+  const bare = text.match(/(新增成功|保存成功|创建成功)/);
+  return bare?.[1];
+}
+
+/**
+ * Catalog: 弹窗关闭 / 提示「新增成功」 / 弹窗关闭，提示「新增成功」
+ * 列表第一行 is the keyword for "look at the list": wait overlay gone, then
+ * first-row cell or remainder. 新增成功 is only a toast companion, not the gate.
+ */
+export function parseDismissResultAssert(
+  text: string,
+): DismissResultAssert | null {
+  const t = text.trim().replace(/[。；;]+$/g, "");
+  if (!t || FIELD_ERROR_COMPOSE.test(t) || /然后|接着|并且/.test(t)) {
+    return null;
+  }
+  if (/^(未能|没有)/.test(t)) return null;
+  const toastOnly = t.match(
+    /^提示\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*$/,
+  );
+  if (toastOnly?.[1]) {
+    return { closeDialog: false, toast: toastOnly[1].trim() };
+  }
+  const close = t.match(/^(弹窗|弹框|对话框)关闭\s*(?:[，,、]\s*(.*))?$/);
+  if (close) {
+    const rest = (close[2] ?? "").trim();
+    if (!rest) return { closeDialog: true };
+    const toastRest = rest.match(TOAST_HINT);
+    if (toastRest?.[1]) {
+      const remainder = (toastRest[2] ?? "").trim();
+      return {
+        closeDialog: true,
+        toast: toastRest[1].trim(),
+        ...(remainder ? { remainder } : {}),
+      };
+    }
+    return { closeDialog: true, remainder: rest };
+  }
+  if (LIST_FIRST_ROW.test(t)) {
+    const toast = extractToastPhrase(t);
+    const remainder = t
+      .replace(/提示\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g, " ")
+      .replace(/新增成功|保存成功|创建成功/g, " ")
+      .replace(/[且，,、]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      closeDialog: true,
+      ...(toast ? { toast } : {}),
+      ...(remainder ? { remainder } : {}),
+    };
+  }
+  return null;
+}
+
+export interface FirstRowAssert {
+  column: string;
+  value: string;
+}
+
+const FIRST_ROW_CATALOG =
+  /^(?:列表|表格)第一行(?:的)?\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:为|是)\s*[「"'【\[]?([^」"'】\[\]]{1,40}?)[」"'】\]]?\s*$/;
+
+function parseFirstRowCatalog(text: string): FirstRowAssert | null {
+  const t = text.trim().replace(/[。；;]+$/g, "");
+  const m = t.match(FIRST_ROW_CATALOG);
+  if (!m?.[1] || m[2] == null) return null;
+  const column = normalizeLabelText(m[1]);
+  const value = m[2].trim();
+  if (!column || !value) return null;
+  return { column, value };
+}
+
+/** 列表第一行出现该数据，任务列表数字为 0 → 列表第一行「任务列表」为 0 */
+export function rewriteOralFirstRow(text: string): string | null {
+  const t = text.trim().replace(/[。；;]+$/g, "");
+  if (!/(?:列表|表格)第一行/.test(t)) return null;
+  const quoted = t.match(
+    /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*(?:数字为|为)\s*[「"'【\[]?([^」"'】\[\]]{1,20}?)[」"'】\]]?/,
+  );
+  if (quoted?.[1] && quoted[2] && !/该数据|第一行/.test(quoted[1])) {
+    return `列表第一行「${normalizeLabelText(quoted[1])}」为 ${quoted[2].trim()}`;
+  }
+  const bare = t.match(/([\u4e00-\u9fff]{2,12})数字为\s*[「"]?(\d+)[」"]?/);
+  if (bare?.[1] && bare[2]) {
+    return `列表第一行「${bare[1]}」为 ${bare[2]}`;
+  }
+  return null;
+}
+
+/** Catalog: 列表第一行「任务列表」为 0. Oral remainder is rewritten. */
+export function parseFirstRowAssert(text: string): FirstRowAssert | null {
+  const catalog = parseFirstRowCatalog(text);
+  if (catalog) return catalog;
+  const rewritten = rewriteOralFirstRow(text);
+  if (!rewritten) return null;
+  return parseFirstRowCatalog(rewritten);
 }
 
 /** Parse "「类型」为「汇总分发」且不可改" / "字段只读，默认「汇总分发」". name may be "". */
@@ -155,11 +414,14 @@ function encodeDomFieldExpected(field: FieldStateAssert): string {
   if (field.readonly) parts.push("应只读");
   if (field.error === false) parts.push("应无报错");
   else if (field.error === true) parts.push("应报错");
+  if (field.required === true) parts.push("应必填");
+  else if (field.required === false) parts.push("应选填");
   return parts.join("；");
 }
 
 /** Author-facing 大白话 for an assertDom step. Never show `DOM断言 scope=`. */
 export function formatAssertDomPlain(assertDom: {
+  scope?: string;
   mustShow?: string[];
   mustHide?: string[];
   fields?: Array<{
@@ -168,6 +430,7 @@ export function formatAssertDomPlain(assertDom: {
     disabled?: boolean;
     readonly?: boolean;
     error?: boolean;
+    required?: boolean;
   }>;
 }): { action: string; expected: string } {
   const show = (assertDom.mustShow ?? []).map((s) => s.trim()).filter(Boolean);
@@ -181,6 +444,19 @@ export function formatAssertDomPlain(assertDom: {
     (show.length === 0 ||
       (show.length === 1 &&
         normalizeLabelText(show[0]!) === normalizeLabelText(field!.name)));
+
+  if (hide.length === 0) {
+    const inventory = formatDialogFieldsPlain(assertDom.scope, fields);
+    if (inventory) {
+      const extraShow = show.filter(
+        (s) =>
+          !fields.some(
+            (f) => normalizeLabelText(s) === normalizeLabelText(f.name),
+          ),
+      );
+      if (extraShow.length === 0) return { action: "", expected: inventory };
+    }
+  }
 
   if (onlyThis && field) {
     const plain = formatFieldStatePlain(field);
@@ -212,12 +488,39 @@ function formatFieldErrorPlain(
   return `${names}校验失败`;
 }
 
+function formatDialogFieldsPlain(
+  scope: string | undefined,
+  fields: Array<{
+    name: string;
+    value?: string;
+    disabled?: boolean;
+    readonly?: boolean;
+    error?: boolean;
+    required?: boolean;
+  }>,
+): string | null {
+  if (!fields.length) return null;
+  if (
+    fields.some(
+      (f) =>
+        f.value ||
+        f.disabled ||
+        f.readonly ||
+        f.error !== undefined,
+    )
+  ) {
+    return null;
+  }
+  return formatRequiredMarkPlain(scope, fields);
+}
+
 function formatFieldStatePlain(field: {
   name: string;
   value?: string;
   disabled?: boolean;
   readonly?: boolean;
   error?: boolean;
+  required?: boolean;
 }): string | null {
   const name = field.name.trim();
   if (!name) return null;
@@ -227,6 +530,8 @@ function formatFieldStatePlain(field: {
   if (field.value && locked) return `「${name}」为「${field.value}」且${locked}`;
   if (field.value) return `「${name}」为「${field.value}」`;
   if (locked) return `「${name}」${locked}`;
+  if (field.required === true) return `「${name}」必填`;
+  if (field.required === false) return `「${name}」选填`;
   return null;
 }
 
@@ -356,8 +661,30 @@ export function promoteCaseYamlSteps(yaml: CaseYaml): CaseYaml {
       continue;
     }
     const errorFields = parseFieldErrorAsserts(step.assert);
+    const prevTexts = yaml.steps.slice(0, i).flatMap((s) => {
+      if ("act" in s) return [s.act];
+      if ("assert" in s) return [s.assert];
+      return [];
+    });
+    const listOral = rewriteOralListFilter(step.assert, prevTexts);
+    const assertText = listOral ?? step.assert;
+    if (parseListFilterAssert(assertText)) {
+      steps.push({ assert: assertText });
+      continue;
+    }
     if (errorFields?.length) {
       steps.push({ assertDom: { fields: errorFields } });
+      continue;
+    }
+    const dialog = parseDialogFieldsAssert(step.assert);
+    if (dialog) {
+      steps.push({
+        assertDom: {
+          ...(dialog.scope ? { scope: dialog.scope } : {}),
+          mustShow: dialog.fields.map((f) => f.name),
+          fields: dialog.fields,
+        },
+      });
       continue;
     }
     let parsed = parseFieldStateAssert(step.assert);
@@ -391,6 +718,155 @@ export function promoteCaseYamlSteps(yaml: CaseYaml): CaseYaml {
 
 function looksLikeDropdownAct(action: string): boolean {
   return /下拉|字典|筛选|选择框|选择为|切换为|类型选/.test(action);
+}
+
+const PREVIEW_VL: StepPreview = {
+  backend: "midscene",
+  label: "将走视觉模型",
+  hint: "复合操作或非白名单断言，由视觉模型执行。",
+};
+
+function previewActionPart(action: string, pf: boolean): StepPreview | null {
+  if (!action) return null;
+  if (ACT_CLICK.test(action) && !ACT_VETO.test(action) && pf) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "整句「点击「名称」」走唯一按钮。",
+    };
+  }
+  if (ACT_CLICK_BARE.test(action) && !ACT_VETO.test(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "保存时会补上引号，按短按钮点击。"
+        : "短按钮点击在实验开关打开后走 Playwright。",
+      canRewrite: true,
+    };
+  }
+  if (parseDateAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "单日或区间日期点日历格，不打视觉模型。"
+        : "打开 Playwright-first 后，日期走日历格。",
+    };
+  }
+  if (parseInputAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "普通输入/清空走 form-item；搜索框只填不提交，不打视觉模型。"
+        : "打开 Playwright-first 后，输入为/清空走 DOM。",
+    };
+  }
+  if (parseCheckboxAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "勾选/取消勾选唯一 checkbox，不打视觉模型。"
+        : "打开实验开关后，精确勾选走 Playwright。",
+    };
+  }
+  if (parseDropdownAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "能解析出字段和精确选项，打开下拉后先筛选再点唯一项。"
+        : "打开实验开关后，精确选项的下拉走 Playwright。",
+    };
+  }
+  if (looksLikeDropdownAct(action)) {
+    return {
+      backend: "midscene",
+      label: "将走视觉模型",
+      hint: "选项不唯一（第一个可见/任意一个）或未写精确选项名，仍走视觉模型。",
+    };
+  }
+  return PREVIEW_VL;
+}
+
+function previewExpectedPart(expected: string, pf: boolean): StepPreview | null {
+  if (!expected) return null;
+  const errorFields = parseFieldErrorAsserts(expected);
+  if (errorFields?.length) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "认 form-item-explain / 错误 class，不看截图。"
+        : "打开 Playwright-first 后，必填红框走 DOM。",
+    };
+  }
+  const field = parseFieldStateAssert(expected);
+  if (field) {
+    return {
+      backend: field.name ? "playwright" : "midscene",
+      label: field.name ? "将走 Playwright" : "建议改写",
+      hint: field.name
+        ? "只读/默认值将按 DOM 字段状态检查。"
+        : "只读/默认值缺少字段名，保存时会尽量从上一步推断；否则仍走视觉模型。",
+      canRewrite: true,
+    };
+  }
+  const dialog = parseDialogFieldsAssert(expected);
+  if (dialog) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "「字段」必填/选填认 label 星号 class，不看截图。",
+    };
+  }
+  const listFilter = parseListFilterAssert(expected);
+  if (listFilter) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "按表头读列单元格或分页页码，不看截图。",
+    };
+  }
+  const firstRow = parseFirstRowAssert(expected);
+  if (firstRow) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "按表头读表格第一行单元格，不看截图。",
+    };
+  }
+  const dismiss = parseDismissResultAssert(expected);
+  if (dismiss) {
+    if (dismiss.remainder && !parseFirstRowAssert(dismiss.remainder)) {
+      return {
+        backend: "midscene",
+        label: "将走视觉模型",
+        hint: "弹窗关闭/成功提示可走页面结构，其余仍走视觉。",
+      };
+    }
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "弹窗关闭等遮罩卸掉；提示认 message；第一行按表头读单元格。",
+    };
+  }
+  if (
+    (QUOTED_VISIBLE.test(expected) ||
+      APPEAR_QUOTED.test(expected) ||
+      QUOTED_HIDDEN.test(expected) ||
+      URL_SENTENCE.test(expected)) &&
+    pf
+  ) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "引号可见/消失或 URL 句走 DOM。",
+    };
+  }
+  return PREVIEW_VL;
 }
 
 export function previewFormStep(
@@ -434,105 +910,40 @@ export function previewFormStep(
     };
   }
 
-  const errorFields = parseFieldErrorAsserts(expected);
-  if (errorFields?.length) {
-    return {
-      backend: pf ? "playwright" : "midscene",
-      label: pf ? "将走 Playwright" : "将走视觉模型",
-      hint: pf
-        ? "认 form-item-explain / 错误 class，不看截图。"
-        : "打开 Playwright-first 后，必填红框走 DOM。",
-    };
-  }
-
-  const field = parseFieldStateAssert(expected);
-  if (field) {
-    return {
-      backend: field.name ? "playwright" : "midscene",
-      label: field.name ? "将走 Playwright" : "建议改写",
-      hint: field.name
-        ? "只读/默认值将按 DOM 字段状态检查。"
-        : "只读/默认值缺少字段名，保存时会尽量从上一步推断；否则仍走视觉模型。",
-      canRewrite: true,
-    };
-  }
-
-  if (action && ACT_CLICK.test(action) && !ACT_VETO.test(action) && pf) {
-    return {
-      backend: "playwright",
-      label: "将走 Playwright",
-      hint: "整句「点击「名称」」走唯一按钮。",
-    };
-  }
-  if (action && ACT_CLICK_BARE.test(action) && !ACT_VETO.test(action)) {
-    return {
-      backend: pf ? "playwright" : "midscene",
-      label: pf ? "将走 Playwright" : "将走视觉模型",
-      hint: pf
-        ? "保存时会补上引号，按短按钮点击。"
-        : "短按钮点击在实验开关打开后走 Playwright。",
-      canRewrite: true,
-    };
-  }
-
-  if (
-    (QUOTED_VISIBLE.test(expected) ||
-      APPEAR_QUOTED.test(expected) ||
-      QUOTED_HIDDEN.test(expected) ||
-      URL_SENTENCE.test(expected)) &&
-    pf
-  ) {
-    return {
-      backend: "playwright",
-      label: "将走 Playwright",
-      hint: "引号可见/消失或 URL 句走 DOM。",
-    };
-  }
-
-  if (parseDateAct(action)) {
-    return {
-      backend: pf ? "playwright" : "midscene",
-      label: pf ? "将走 Playwright" : "将走视觉模型",
-      hint: pf
-        ? "单日或区间日期点日历格，不打视觉模型。"
-        : "打开 Playwright-first 后，日期走日历格。",
-    };
-  }
-
-  if (parseCheckboxAct(action)) {
-    return {
-      backend: pf ? "playwright" : "midscene",
-      label: pf ? "将走 Playwright" : "将走视觉模型",
-      hint: pf
-        ? "勾选/取消勾选唯一 checkbox，不打视觉模型。"
-        : "打开实验开关后，精确勾选走 Playwright。",
-    };
-  }
-
-  if (parseDropdownAct(action)) {
-    return {
-      backend: pf ? "playwright" : "midscene",
-      label: pf ? "将走 Playwright" : "将走视觉模型",
-      hint: pf
-        ? "能解析出字段和精确选项，打开下拉后先筛选再点唯一项。"
-        : "打开实验开关后，精确选项的下拉走 Playwright。",
-    };
-  }
-  if (looksLikeDropdownAct(action)) {
+  const actionPrev = previewActionPart(action, pf);
+  const expectedPrev = previewExpectedPart(expected, pf);
+  if (actionPrev && expectedPrev) {
+    if (
+      actionPrev.backend === "playwright" &&
+      expectedPrev.backend === "playwright"
+    ) {
+      return {
+        backend: "playwright",
+        label: "将走 Playwright",
+        hint: expectedPrev.hint,
+        canRewrite: actionPrev.canRewrite || expectedPrev.canRewrite,
+      };
+    }
     return {
       backend: "midscene",
-      label: "将走视觉模型",
-      hint: "选项不唯一（第一个可见/任意一个）或未写精确选项名，仍走视觉模型。",
+      mixed: true,
+      label:
+        actionPrev.backend === "playwright"
+          ? "操作 Playwright · 期望视觉"
+          : expectedPrev.backend === "playwright"
+            ? "期望 Playwright · 操作视觉"
+            : "将走视觉模型",
+      hint:
+        actionPrev.backend === "playwright"
+          ? `执行时操作走页面结构，期望仍走视觉模型。${expectedPrev.hint}`
+          : expectedPrev.backend === "playwright"
+            ? `执行时期望走页面结构，操作仍走视觉模型。${actionPrev.hint}`
+            : expectedPrev.hint,
+      canRewrite: actionPrev.canRewrite || expectedPrev.canRewrite,
     };
   }
-
-  if (action || expected) {
-    return {
-      backend: "midscene",
-      label: "将走视觉模型",
-      hint: "复合操作或非白名单断言，由视觉模型执行。",
-    };
-  }
+  if (actionPrev) return actionPrev;
+  if (expectedPrev) return expectedPrev;
 
   return {
     backend: "midscene",

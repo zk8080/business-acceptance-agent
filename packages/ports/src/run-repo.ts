@@ -25,7 +25,7 @@ export interface RunCaseRecord {
   caseName: string;
   caseYamlSnapshot: string;
   position: number;
-  status: "pending" | "running" | "passed" | "failed" | "skipped";
+  status: "pending" | "running" | "passed" | "failed" | "skipped" | "aborted";
   errorMessage: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -37,7 +37,7 @@ export interface RunStepRecord {
   position: number;
   stepType: string;
   stepPayloadJson: string;
-  status: "pending" | "running" | "passed" | "failed" | "skipped";
+  status: "pending" | "running" | "passed" | "failed" | "skipped" | "aborted";
   errorMessage: string | null;
   evidencePath: string | null;
   durationMs: number | null;
@@ -131,4 +131,6 @@ export interface RunRepo {
     limit?: number,
   ): Promise<{ status: string; runId: string; startedAt: string }[]>;
   abortRunning(reason: string): Promise<number>;
+  /** One run: running case/step → aborted, pending case → skipped. Does not touch jobs. */
+  abortRun(runId: string, reason: string): Promise<void>;
 }

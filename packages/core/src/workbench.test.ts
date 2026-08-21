@@ -211,6 +211,7 @@ describe("latestRun exec counts", () => {
       listRunSteps: async () => [] as RunStepRecord[],
       listCaseHistory: async () => [],
       abortRunning: async () => 0,
+      abortRun: async () => {},
     };
 
     const wb = await buildWorkbench({
@@ -270,6 +271,7 @@ describe("latestRun exec counts", () => {
       listRunSteps: async () => [],
       listCaseHistory: async () => [],
       abortRunning: async () => 0,
+      abortRun: async () => {},
     };
 
     const wb = await buildWorkbench({
@@ -348,6 +350,7 @@ describe("latestRun exec counts", () => {
       },
       listCaseHistory: async () => [],
       abortRunning: async () => 0,
+      abortRun: async () => {},
     };
 
     const wb = await buildWorkbench({
@@ -412,6 +415,7 @@ describe("latestRun exec counts", () => {
       listRunSteps: async () => [],
       listCaseHistory: async () => [],
       abortRunning: async () => 0,
+      abortRun: async () => {},
     };
 
     const wb = await buildWorkbench({

@@ -1,8 +1,14 @@
 import type {
+  AcceptCompileRequest,
+  CompileCaseResult,
   CreateRun,
   GenerateCaseRequest,
   HealthResponse,
   SessionStatus,
+  TestGeneratorRequest,
+  TestGeneratorResult,
+  TestMidsceneRequest,
+  TestMidsceneResult,
   UpdateSettings,
   UpsertCase,
 } from "@baa/schema";
@@ -122,6 +128,7 @@ export function createClient(options: BaaClientOptions) {
         groupKey?: string | null;
         lastStatus?: string | null;
         history?: string[];
+        compileStatus?: "uncompiled" | "compiled" | "source_updated";
       }[];
       groups: {
         key: string;
@@ -135,6 +142,7 @@ export function createClient(options: BaaClientOptions) {
           groupKey?: string | null;
           lastStatus?: string | null;
           history?: string[];
+          compileStatus?: "uncompiled" | "compiled" | "source_updated";
         }[];
       }[];
       latestRun: null | {
@@ -173,6 +181,7 @@ export function createClient(options: BaaClientOptions) {
       busyJobId: string | null;
       runningCaseId: string | null;
       paused: boolean;
+      aborting: boolean;
     }> {
       return request("/api/workbench");
     },
@@ -201,6 +210,51 @@ export function createClient(options: BaaClientOptions) {
       return request(`/api/cases/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
+    },
+    async compileCase(id: string): Promise<CompileCaseResult> {
+      const ac = AbortSignal.timeout(65_000);
+      try {
+        return await request(`/api/cases/${encodeURIComponent(id)}/compile`, {
+          method: "POST",
+          signal: ac,
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+      } catch (err) {
+        if (err instanceof BaaApiError && err.code === ErrorCode.COMPILE_TIMEOUT) {
+          throw err;
+        }
+        if (
+          (typeof DOMException !== "undefined" && err instanceof DOMException) ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          throw new BaaApiError(
+            504,
+            "编译超时，请重试",
+            ErrorCode.COMPILE_TIMEOUT,
+          );
+        }
+        throw err;
+      }
+    },
+    acceptCompile(
+      id: string,
+      body: AcceptCompileRequest,
+    ): Promise<Record<string, unknown>> {
+      return request(
+        `/api/cases/${encodeURIComponent(id)}/compile/accept`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+    },
+    resetCaseExecution(id: string): Promise<Record<string, unknown>> {
+      return request(
+        `/api/cases/${encodeURIComponent(id)}/reset-execution`,
+        { method: "POST" },
+      );
     },
     generateCase(body: GenerateCaseRequest): Promise<{
       form: {
@@ -289,6 +343,9 @@ export function createClient(options: BaaClientOptions) {
     resumeExecute(): Promise<{ jobId: string; paused: boolean }> {
       return request("/api/execute/resume", { method: "POST" });
     },
+    abortExecute(): Promise<{ jobId: string; aborted: boolean }> {
+      return request("/api/execute/abort", { method: "POST" });
+    },
     getJob(id: string): Promise<Record<string, unknown>> {
       return request(`/api/jobs/${encodeURIComponent(id)}`);
     },
@@ -301,6 +358,56 @@ export function createClient(options: BaaClientOptions) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    },
+    async testGenerator(
+      body: TestGeneratorRequest = {},
+    ): Promise<TestGeneratorResult> {
+      const ac = AbortSignal.timeout(20_000);
+      try {
+        return await request("/api/settings/generator/test", {
+          method: "POST",
+          signal: ac,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        if (
+          (typeof DOMException !== "undefined" && err instanceof DOMException) ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          throw new BaaApiError(
+            504,
+            "测试超时，请检查 Base URL / 网络后重试",
+            ErrorCode.GENERATOR_FAILED,
+          );
+        }
+        throw err;
+      }
+    },
+    async testMidscene(
+      body: TestMidsceneRequest = {},
+    ): Promise<TestMidsceneResult> {
+      const ac = AbortSignal.timeout(20_000);
+      try {
+        return await request("/api/settings/midscene/test", {
+          method: "POST",
+          signal: ac,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        if (
+          (typeof DOMException !== "undefined" && err instanceof DOMException) ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          throw new BaaApiError(
+            504,
+            "测试超时，请检查 Base URL / 网络后重试",
+            ErrorCode.MIDSCENE_FAILED,
+          );
+        }
+        throw err;
+      }
     },
   };
 }

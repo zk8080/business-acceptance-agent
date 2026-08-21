@@ -24,7 +24,10 @@ export interface LlmClient {
   readonly model: string | null;
   readonly baseUrl: string | null;
   readonly source: GeneratorConfig["source"] | null;
-  complete(messages: ChatMessage[]): Promise<string>;
+  complete(
+    messages: ChatMessage[],
+    opts?: { signal?: AbortSignal },
+  ): Promise<string>;
 }
 
 function env(name: string): string | undefined {
@@ -128,13 +131,16 @@ export function createOpenAICompatibleClient(
     model: config.model,
     baseUrl: config.baseUrl,
     source: config.source ?? null,
-    async complete(messages) {
+    async complete(messages, opts) {
       const url = `${config.baseUrl}/chat/completions`;
       const controller = new AbortController();
       const timer = setTimeout(
         () => controller.abort(),
         config.timeoutMs ?? 600_000,
       );
+      const signal = opts?.signal
+        ? AbortSignal.any([controller.signal, opts.signal])
+        : controller.signal;
       try {
         const res = await fetch(url, {
           method: "POST",
@@ -147,7 +153,7 @@ export function createOpenAICompatibleClient(
             temperature: config.temperature ?? 0.2,
             messages,
           }),
-          signal: controller.signal,
+          signal,
         });
         const text = await res.text();
         if (!res.ok) {

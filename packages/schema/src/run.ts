@@ -24,6 +24,7 @@ export const RunCaseStatusSchema = z.enum([
   "passed",
   "failed",
   "skipped",
+  "aborted",
 ]);
 
 export const RunStepStatusSchema = z.enum([
@@ -32,4 +33,5 @@ export const RunStepStatusSchema = z.enum([
   "passed",
   "failed",
   "skipped",
+  "aborted",
 ]);

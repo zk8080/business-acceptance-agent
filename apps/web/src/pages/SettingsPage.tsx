@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { BaaApiError } from "@baa/api-client";
 import { api } from "../api/client";
 
 type UiDriverMode = "midscene" | "noop" | "stub";
@@ -8,7 +9,7 @@ type SettingsTab = "session" | "midscene" | "generator" | "jira";
 const TABS: { id: SettingsTab; label: string; desc: string }[] = [
   { id: "session", label: "会话与执行", desc: "CDP、业务页、Driver、Suite" },
   { id: "midscene", label: "Midscene", desc: "真 UI 执行模型" },
-  { id: "generator", label: "生成模型", desc: "用例 LLM 生成" },
+  { id: "generator", label: "生成模型", desc: "规范句转换与步骤编译" },
   { id: "jira", label: "Jira", desc: "测试用例导入" },
 ];
 
@@ -81,6 +82,8 @@ export function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [testingGenerator, setTestingGenerator] = useState(false);
+  const [testingMidscene, setTestingMidscene] = useState(false);
   const [settings, setSettings] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -319,6 +322,63 @@ export function SettingsPage() {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function testGenerator() {
+    setTestingGenerator(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.testGenerator({
+        base_url: generatorBaseUrl.trim() || undefined,
+        model: generatorModel.trim() || undefined,
+        api_key: generatorApiKey.trim() || undefined,
+      });
+      const ms = result.latency_ms;
+      const model = result.model ? `模型 ${result.model}` : "生成模型";
+      setMessage(
+        `连通正常（${model}，${ms}ms）。回复：${result.reply_preview}`,
+      );
+    } catch (err) {
+      const text =
+        err instanceof BaaApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "测试失败";
+      setError(text);
+    } finally {
+      setTestingGenerator(false);
+    }
+  }
+
+  async function testMidscene() {
+    setTestingMidscene(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.testMidscene({
+        base_url: midsceneBaseUrl.trim() || undefined,
+        model: midsceneModel.trim() || undefined,
+        family: midsceneFamily.trim() || undefined,
+        api_key: midsceneApiKey.trim() || undefined,
+      });
+      const model = result.model ? `模型 ${result.model}` : "Midscene";
+      const family = result.family ? `，family ${result.family}` : "";
+      setMessage(
+        `连通正常（${model}${family}，${result.latency_ms}ms）。回复：${result.reply_preview}`,
+      );
+    } catch (err) {
+      const text =
+        err instanceof BaaApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "测试失败";
+      setError(text);
+    } finally {
+      setTestingMidscene(false);
     }
   }
 
@@ -611,9 +671,17 @@ export function SettingsPage() {
             </div>
             <div className="settings-panel-actions">
               <button
+                type="button"
+                disabled={saving || testingMidscene}
+                title="用当前表单发一句带图的最短补全，不写入设置"
+                onClick={() => void testMidscene()}
+              >
+                {testingMidscene ? "测试中…" : "测试连接"}
+              </button>
+              <button
                 className="primary"
                 type="button"
-                disabled={saving}
+                disabled={saving || testingMidscene}
                 onClick={() => void saveTab("midscene")}
               >
                 {saving && tab === "midscene" ? "保存中…" : "保存本页"}
@@ -630,7 +698,7 @@ export function SettingsPage() {
             aria-labelledby="settings-tab-generator"
           >
             <p className="settings-panel-desc">
-              OpenAI 兼容 Chat Completions，仅用于用例生成，不覆盖 Midscene。
+              用于「AI 转为规范句」和「编译步骤」，不覆盖 Midscene。
               {keyHint ? ` 已存 Key ${keyHint}。` : ""}
               {settings?.generator_source
                 ? ` 来源：${String(settings.generator_source)}。`
@@ -687,9 +755,17 @@ export function SettingsPage() {
             </div>
             <div className="settings-panel-actions">
               <button
+                type="button"
+                disabled={saving || testingGenerator}
+                title="用当前表单发一句最短补全，不写入设置"
+                onClick={() => void testGenerator()}
+              >
+                {testingGenerator ? "测试中…" : "测试连接"}
+              </button>
+              <button
                 className="primary"
                 type="button"
-                disabled={saving}
+                disabled={saving || testingGenerator}
                 onClick={() => void saveTab("generator")}
               >
                 {saving && tab === "generator" ? "保存中…" : "保存本页"}

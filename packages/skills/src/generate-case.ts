@@ -11,6 +11,8 @@ import {
   promoteScrollSteps,
   scrollStepFromText,
   suggestSlug,
+  canonicalCatalogPrompt,
+  compileGate,
   type CaseFormModel,
   type CaseFormStep,
   type ScrollDirection,
@@ -22,7 +24,10 @@ export interface LlmComplete {
   model: string | null;
   baseUrl?: string | null;
   source?: string | null;
-  complete(messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<string>;
+  complete(
+    messages: { role: "system" | "user" | "assistant"; content: string }[],
+    opts?: { signal?: AbortSignal },
+  ): Promise<string>;
 }
 
 export interface GenerateCaseInput {
@@ -61,7 +66,7 @@ function extractJsonObject(text: string): unknown {
   }
 }
 
-const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出的中文测试用例/步骤表整理成严格 JSON（不要 markdown，不要解释）。
+const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出的中文测试用例整理成严格 JSON（不要 markdown，不要解释）。输出的 action / expected 必须尽量是规范句，不要用大白话当最终步骤。
 
 目标 JSON schema：
 {
@@ -69,7 +74,7 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
   "name": "用例中文标题",
   "preconditions": ["前置条件字符串，..."],
   "steps": [
-    { "kind": "step", "action": "页面上要做的操作（大白话）", "expected": "期望看到的结果，可空字符串" },
+    { "kind": "step", "action": "规范句操作，可空", "expected": "规范句期望，可空字符串" },
     {
       "kind": "scroll",
       "target": "滚动容器，如 弹窗表单区域（可空字符串=整页）",
@@ -80,31 +85,14 @@ const SYSTEM_PROMPT = `你是业务验收用例结构化助手。把用户给出
   ]
 }
 
-规则：
-1. 权限、账号、数据准备、环境状态 → preconditions，不要写成点击类 steps。
-2. 用户点击/输入/打开/查看等操作 → kind=step，填 action / expected。
-3. 期望界面结果 → steps[].expected；没有期望用 ""。
-4. **滚动 / 下滑 / 上滑 / 滚到某字段可见** → 必须用 kind=scroll + until，不要只写成 action 里的「滚动…」。
-   - 弹窗、抽屉、表单内滚动：target 写容器（如「弹窗」「弹窗表单区域」）。
-   - direction 默认 down。
-   - until 写字段名或可见文案（如「合同编号」），不必写「可见/字段」后缀。
-   - distance 恒为 null，不要猜像素。
-   - 不要输出 scrollType，除非用户明确要求滚到底/顶（scrollToBottom / scrollToTop）。
-5. **字段只读 / 禁用 / 默认值**（如「只读」「不可改」「默认「汇总分发」」）→ 不要写成空泛 assert。
-   - 写成 expected：「「生成任务类型」为「汇总分发」且不可改」这种带字段名的句子；保存时会收成 DOM 字段断言，不走视觉模型。
-   - 不要写「看起来不能改」「样式为只读」。
-   - **空保存 / 必填红框** → expected 写「「项目」、「个例任务分发时间」校验失败」（可多个字段）。保存后走 DOM 认错误 class，不比对提示文案，不要写「整页都变红」。
-6. **验证下拉字典 / 选值**（期望含「字典」「下拉」「筛选」「选中」等）时：
-   - 能写精确选项时用「将类型选择为「按项目生成中心任务」」或「操作「项目」选择框：选择试验编号 219606」（执行期走 Playwright）。
-   - **打开下拉与选值合并为一步 act**，不要单独写「只展开不选」；
-   - **禁止用 A/B/C/P 等占位字母当真实选项名**（模型会按字面去对截图）。应写「任意一个可见的试验编号」「与刚才不同的另一个选项」；若业务有固定编号再写真实值（如 CES02）；
-   - expected 写「已有选中值（非空）」或「选中值已改变」，不要写「已选中试验编号 A」；
-   - 若要验证「切换项目后中心字典刷新」：选一项目并选中心 → 改选另一项目 → 再选中心。
-7. 不要编造原文没有的业务期望。
-8. 始终包含 preconditions 中的 "session.ready"（若缺失请补上）。
-9. steps 至少 1 条可执行操作、滚动或期望。
-10. id 不要用空格；可用拼音或 case-时间戳风格。
-11. 只输出一个 JSON 对象。`;
+结构：
+1. 权限、账号、数据准备、环境状态 → preconditions，不要写成点击类 steps。始终包含 session.ready。
+2. 一步里多个操作（选值、填日期、保存）必须拆成多步；保存单独写成 点击「保存」。
+3. 期望界面结果 → steps[].expected；没有期望用 ""。不要编造原文没有的业务期望。
+4. 打开下拉与选值合并为一步。原文没有精确选项名或没有 YYYY-MM-DD 时保持原文。有精确输入文案写成 将「字段」输入为「文案」，留空写成 将「字段」清空；禁止用「填」写普通文本。
+5. id 不要用空格。steps 至少 1 条。只输出一个 JSON 对象。
+
+${canonicalCatalogPrompt()}`;
 
 function asDirection(v: unknown): ScrollDirection | undefined {
   if (v === "up" || v === "down" || v === "left" || v === "right") return v;
@@ -281,6 +269,15 @@ function coerceForm(
   return form;
 }
 
+function warnNonCanonical(form: CaseFormModel, warnings: string[]): void {
+  const grey = form.steps.filter((s) => !compileGate(s).ok).length;
+  if (grey > 0) {
+    warnings.push(
+      `${grey} 步未进规范句，预览为将走视觉模型。带时刻的日期时间现网未支持，禁止收成单日句。`,
+    );
+  }
+}
+
 async function generateWithLlm(
   llm: LlmComplete,
   input: GenerateCaseInput,
@@ -326,6 +323,8 @@ async function generateWithLlm(
     warnings.push(`首轮输出校验失败已自动修复：${msg}`);
   }
 
+  warnNonCanonical(form, warnings);
+
   return {
     form,
     yamlBody: formToYamlString(form),
@@ -362,7 +361,7 @@ export async function generateCaseFromPlain(
         form: rules.form,
         yamlBody: formToYamlString(rules.form),
         warnings: [
-          `LLM 生成失败，已回退规则解析：${msg}`,
+          `LLM 生成失败，已回退规则解析（只拆步，未转规范句）：${msg}`,
           ...rules.warnings,
         ],
         source: "rules",
@@ -380,7 +379,7 @@ export async function generateCaseFromPlain(
       form: rules.form,
       yamlBody: formToYamlString(rules.form),
       warnings: [
-        "未配置生成模型，已使用规则解析。配置 BAA_GENERATOR_API_KEY + BAA_GENERATOR_MODEL 可启用 LLM。",
+        "未配置生成模型，已使用规则解析（只拆步，未转规范句）。配置生成模型后可用「AI 转为规范句」。",
         ...rules.warnings,
       ],
       source: "rules",

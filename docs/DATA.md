@@ -2,7 +2,7 @@
 
 > **地位：** 架构专项（存储）。与 `docs/SPEC.md` 配套。  
 > **决策：** Local-first 完整产品；**SQLite 为结构化系统真相**；大对象走 artifacts；禁止双写。  
-> **状态：** **已落地**（`001_initial` + `002_case_meta`）；原则冻结，字段可继续迁移演进。
+> **状态：** **已落地**（`001`–`005`，含编译来源 YAML 与粘贴原文）；原则冻结，字段可继续迁移演进。
 
 ---
 
@@ -16,7 +16,7 @@
 | 4 | **业务只经 Repository**：Skill/HTTP 不写裸 SQL、不散落拼路径。 |
 | 5 | **密钥不进 case/run 业务正文**；API Key 可存本机 `settings`（仅本机 daemon），**GET 必须脱敏**（只回 `*_api_key_set` / hint，不回明文）。也可用 env 兜底。 |
 | 6 | **Schema 可迁移**：`schema_migrations` 从第一天存在。 |
-| 7 | **同时仅 1 个 execute**：用 jobs/runs 状态约束，不只靠内存。手动暂停不改 job 状态（仍是 `running`），只在进程内门闩，步骤之间停车；daemon 重启仍按原逻辑 abort 未完成 run。 |
+| 7 | **同时仅 1 个 execute**：用 jobs/runs 状态约束，不只靠内存。手动暂停不改 job 状态（仍是 `running`），只在进程内门闩，步骤之间停车。**用户中止**同样等当前步结束，然后 job/run 改为 `aborted`，后续步骤不再跑。daemon 重启仍 abort 未完成 run。 |
 
 ### 1.1 目录布局（与库配合）
 
@@ -133,6 +133,10 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 | **priority** | TEXT | NOT NULL DEFAULT `p1` | **`002`：** `p0` \| `p1` \| `p2` |
 | **summary** | TEXT | NULL | **`002`：** 卡片副标题 / 一句话意图 |
 | **group_key** | TEXT | NULL | **`002`：** 工作台分组（smoke / layout / …） |
+| **source_yaml_body** | TEXT | NULL | **`004`：** 来源步骤 YAML（编译指纹用，不是运行真相） |
+| **source_plain_text** | TEXT | NULL | **`005`：** 粘贴/大白话原文，供再次「AI 转为规范句」 |
+| **source_fingerprint** | TEXT | NULL | **`004`：** 来源 form-JSON 的 sha256 |
+| **compiled_from_fingerprint** | TEXT | NULL | **`004`：** 最近一次接受编译时的来源指纹；空=未编译 |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
 | deleted_at | TEXT | NULL | 软删 |
@@ -144,6 +148,8 @@ jobs (type=generate) → 产出 draft 可直接写入 cases（status=draft）
 
 - HTTP：读写 `yaml_body` + 元数据列；保存时 **schema 校验通过才 commit**。  
 - `yaml_body` 内可仍含 `id`/`name` 字段：约定 **以表列为准**，保存时规范化写回 YAML 头。  
+- **两层正文：** `yaml_body` 是执行真相；`source_yaml_body` 是编译用来源步骤。未编译保存时来源=执行；已编译保存不碰来源。  
+- `source_plain_text` 是粘贴/大白话原文（不是 YAML）。缺这一列时无法再点「AI 转为规范句」，须重新粘贴保存。  
 - 工作台左栏用 `priority` / `summary` / `group_key` + 历史 run 状态火花条。  
 - 不强制 version 历史表；需要「修订历史」后置 `case_revisions`。
 
@@ -450,6 +456,9 @@ API POST /runs
 | 文件 | 内容 |
 |------|------|
 | `db/migrations/002_case_meta.sql` | `cases.priority` / `summary` / `group_key` |
+| `db/migrations/003_cases_source_ref_unique.sql` | 活跃 `(source_type, source_ref)` 部分唯一 |
+| `db/migrations/004_cases_compile_source.sql` | `source_yaml_body` / `source_fingerprint` / `compiled_from_fingerprint` |
+| `db/migrations/005_cases_source_plain_text.sql` | `source_plain_text`（粘贴/大白话原文，供再次「AI 转为规范句」） |
 
 **仍不做：**
 

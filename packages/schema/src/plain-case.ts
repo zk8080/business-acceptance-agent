@@ -1,8 +1,11 @@
 import { stringify as stringifyYaml } from "yaml";
 import type { CaseStep, CaseYaml } from "./case.js";
 import { CaseYamlSchema } from "./case.js";
+import { parseDropdownAct, quotedParts } from "./dropdown-act.js";
 import {
   formatAssertDomPlain,
+  normalizeLabelText,
+  parseDialogFieldsAssert,
   parseFieldErrorAsserts,
   promoteFieldStateAsserts,
   promoteQuotedClicks,
@@ -270,10 +273,37 @@ export function extractDropdownFieldName(
   return "目标";
 }
 
+const DROPDOWN_CODE =
+  /(?:试验编号|中心编号|编号)\s*([A-Za-z0-9][A-Za-z0-9._-]{0,24})/g;
+
+function extractExactDropdownOptions(
+  action: string,
+  expected: string,
+  field: string,
+): string[] {
+  const text = `${action}\n${expected}`;
+  const fieldN = normalizeLabelText(field);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string) => {
+    const option = raw.trim();
+    if (!option) return;
+    const n = normalizeLabelText(option);
+    if (!n || n === fieldN || seen.has(option)) return;
+    seen.add(option);
+    out.push(option);
+  };
+  for (const q of quotedParts(text)) push(q);
+  for (const m of text.matchAll(DROPDOWN_CODE)) {
+    if (m[1]) push(m[1]);
+  }
+  return out;
+}
+
 /**
- * Expand "verify dictionary/dropdown" pairs into:
- * open dropdown → assert options (visible) [→ switch → open again → assert refresh].
- * Vision asserts only work when the dropdown panel is on screen.
+ * If a dropdown/dictionary expected already has exact option names, rewrite to a
+ * parseDropdownAct sentence. If not, keep the original step (do not invent
+ * 「打开并选择一个选项」 / 「选择一个可选值」).
  */
 export function expandDropdownVerifySteps(
   form: CaseFormModel,
@@ -292,101 +322,36 @@ export function expandDropdownVerifySteps(
       next.push({ ...s, kind: s.kind ?? "step" });
       continue;
     }
-
-    const field = extractDropdownFieldName(action, expected);
-    const dualSwitch =
-      /再(改选|选择|选|切换)|切换项目|改选另一|换一个项目|切换为另一/.test(
-        action,
-      ) || /切换.*后.*刷新|刷新/.test(expected);
-
-    if (dualSwitch) {
-      // open+select in one act for first value; switch project; open+select again
-      let prep = action
-        .replace(/，?\s*再改选另一项目\s*[BbＢ]?/g, "")
-        .replace(/，?\s*再(改选|选择|切换).*$/g, "")
-        .replace(/，?\s*展开[^，。]*/g, "")
-        .trim();
-      if (!prep) prep = "类型选「按项目」";
-
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: prep,
-        expected: "",
-      });
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: selectInDropdownAct(field, "选择当前项目下的一个可选值"),
-        expected: `「${field}」已选中一个值（打开下拉并完成选择）`,
-      });
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: `将「项目」改选为另一个不同的项目`,
-        expected: "项目已切换为另一项目",
-      });
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: selectInDropdownAct(field, "选择新项目下的一个可选值"),
-        expected:
-          expected.includes("刷新")
-            ? `「${field}」已能选中新项目下的值（字典已随项目刷新）`
-            : expected,
-      });
-      warnings?.push(
-        `已将「${field}」字典校验合并为：打开并选值 → 切换项目 → 再打开并选值`,
-      );
+    if (parseDropdownAct(action)) {
+      next.push({ ...s, kind: s.kind ?? "step" });
       continue;
     }
 
-    // Single-phase: merge open + select (or filter+select) into one act
-    let prep = action
-      .replace(/，?\s*展开[^，。]*/g, "")
-      .replace(/，?\s*打开下拉[^，。]*/g, "")
-      .trim();
-    const selectHint =
-      /多选|多个/.test(action + expected)
-        ? "搜索并选择多个选项"
-        : /筛选|关键字|模糊/.test(action + expected)
-          ? "输入关键字筛选并选择一个选项"
-          : "打开并选择一个选项";
-
-    if (prep && !/下拉|选择框|选中|选择/.test(prep)) {
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: prep,
-        expected: "",
-      });
+    const field = extractDropdownFieldName(action, expected);
+    const options = extractExactDropdownOptions(action, expected, field);
+    if (options.length > 0) {
+      const nextAction =
+        options.length === 1
+          ? `将「${field}」选择为「${options[0]}」`
+          : `将「${field}」选择为「${options.join("」和「")}」`;
+      if (parseDropdownAct(nextAction)) {
+        next.push({
+          ...s,
+          kind: s.kind ?? "step",
+          action: nextAction,
+        });
+        warnings?.push(`已将「${field}」下拉收成精确选择句`);
+        continue;
+      }
     }
 
-    next.push({
-      key: newKey(),
-      kind: "step",
-      action: selectInDropdownAct(field, selectHint),
-      expected:
-        expected ||
-        `「${field}」已成功选中值（打开下拉并完成选择）`,
-    });
+    next.push({ ...s, kind: s.kind ?? "step" });
     warnings?.push(
-      `已将「${field}」下拉校验合并为单步：打开并选值`,
+      `「${field}」下拉无精确选项，保持原文（将走视觉模型）`,
     );
   }
 
   form.steps = next;
-}
-
-/**
- * One act: open the select and pick a value (Ant Design / Element friendly).
- * Avoid separate "only open" acts that replan forever.
- */
-function selectInDropdownAct(field: string, how: string): string {
-  return (
-    `在弹窗中操作「${field}」选择框：点击选择区域或下拉箭头打开选项，然后${how}` +
-    `（点选择框不要只点左侧标签）`
-  );
 }
 
 /** Convert plain action/expected rows that describe scrolling into kind=scroll. */
@@ -484,6 +449,18 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
     if (errorFields?.length && !/^DOM断言/i.test(action)) {
       if (action) steps.push({ act: action });
       steps.push({ assertDom: { fields: errorFields } });
+      continue;
+    }
+    const dialog = parseDialogFieldsAssert(expected);
+    if (dialog && !/^DOM断言/i.test(action)) {
+      if (action) steps.push({ act: action });
+      steps.push({
+        assertDom: {
+          ...(dialog.scope ? { scope: dialog.scope } : {}),
+          mustShow: dialog.fields.map((f) => f.name),
+          fields: dialog.fields,
+        },
+      });
       continue;
     }
     // Round-trip assertDom encoded as form step
@@ -696,6 +673,10 @@ export function formToYamlString(form: CaseFormModel): string {
  *     - 步骤：...
  *     - 期望结果：...
  *
+ *   步骤1: 步骤：...，期望结果：...步骤2: ...
+ *   （聊天/Agent 粘贴：编号可在句中，期望可与操作同一行）
+ *
+ *   入口：...
  *   1. 点击xxx
  *   期望：出现yyy
  */
@@ -712,6 +693,7 @@ export function importPlainTestCase(
   const name =
     opts?.name?.trim() ||
     extractTitle(raw) ||
+    extractEntryTitle(raw) ||
     "导入的用例";
   const slug = opts?.slug?.trim() || suggestSlug(name);
 
@@ -794,16 +776,17 @@ export function importPlainTestCase(
         continue;
       }
       const stepLine = line
-        .replace(/^步骤\s*\d+[:：.]?\s*/, "")
+        .replace(/^步骤\s*\d+[:：.、]?\s*/, "")
         .replace(/^\d+[\.、)\]]\s*/, "")
         .replace(/^[-*]\s*/, "")
         .replace(/^(步骤|操作)[:：]\s*/, "");
       if (stepLine) {
+        const pair = extractActionExpected(stepLine);
         current = {
           key: newKey(),
           kind: "step",
-          action: stepLine,
-          expected: "",
+          action: pair.action || stepLine,
+          expected: pair.expected,
         };
         form.steps.push(current);
       }
@@ -818,7 +801,6 @@ export function importPlainTestCase(
     form.preconditions.unshift("session.ready");
   }
 
-  // 字典/下拉类期望：强制「先展开再断言」，否则视觉截图看不到选项
   expandDropdownVerifySteps(form, warnings);
   promoteQuotedClicks(form, warnings);
   promoteFieldStateAsserts(form, warnings);
@@ -847,42 +829,124 @@ function extractTitle(raw: string): string | null {
   return m?.[1]?.trim() || null;
 }
 
+/** First segment of 入口/导航, used only when the paste has no 用例名称. */
+function extractEntryTitle(raw: string): string | null {
+  const m = raw.match(/(?:入口|导航)\s*[:：]\s*([^\n→,]{2,40})/);
+  const t = m?.[1]?.trim();
+  return t || null;
+}
+
 interface RawBlock {
   action: string;
   expected: string;
 }
 
-function splitStepBlocks(raw: string): RawBlock[] {
-  // Split by 步骤 1 / 步骤1 / Step 1
-  const header = /(?:^|\n)\s*步骤\s*(\d+)\s*[:：]?/g;
-  const indices: { index: number; n: string }[] = [];
+const STEP_NUM_HEADER = /^\s*步骤\s*\d+\s*[:：.、]?\s*/;
+
+function normalizeHeaderIndex(raw: string, matchIndex: number, matched: string): number {
+  let i = matchIndex;
+  if (matched.startsWith("\n")) i += 1;
+  while (i < raw.length && /[ \t\r]/.test(raw[i]!)) i += 1;
+  return i;
+}
+
+/**
+ * Locate「步骤 N」headers. Line-start matches keep the Jira style（colon optional）.
+ * Mid-line matches require a delimiter so「不报错步骤2:」still splits, while
+ * 「这是步骤1的复现」without colon does not.
+ */
+function findStepHeaders(raw: string): number[] {
+  const seen = new Set<number>();
+  const indices: number[] = [];
+  const push = (index: number) => {
+    if (seen.has(index)) return;
+    seen.add(index);
+    indices.push(index);
+  };
+
+  const lineRe = /(?:^|\n)\s*步骤\s*\d+\s*[:：.]?/g;
   let m: RegExpExecArray | null;
-  while ((m = header.exec(raw))) {
-    indices.push({ index: m.index + (m[0].startsWith("\n") ? 1 : 0), n: m[1]! });
+  while ((m = lineRe.exec(raw))) {
+    push(normalizeHeaderIndex(raw, m.index, m[0]));
   }
+
+  const inlineRe = /步骤\s*\d+\s*[:：.、]/g;
+  while ((m = inlineRe.exec(raw))) {
+    push(m.index);
+  }
+
+  indices.sort((a, b) => a - b);
+  return indices;
+}
+
+function splitStepBlocks(raw: string): RawBlock[] {
+  const indices = findStepHeaders(raw);
   if (indices.length === 0) {
-    // try "1." numbered only if multiple
     return parseInlinePairs(raw);
   }
 
   const blocks: RawBlock[] = [];
+  const preamble = raw.slice(0, indices[0]!).trim();
+  blocks.push(...extractPreambleBlocks(preamble));
+
   for (let i = 0; i < indices.length; i++) {
-    const start = indices[i]!.index;
-    const end = i + 1 < indices.length ? indices[i + 1]!.index : raw.length;
+    const start = indices[i]!;
+    const end = i + 1 < indices.length ? indices[i + 1]! : raw.length;
     const chunk = raw.slice(start, end);
-    // remove header line
-    const body = chunk.replace(/^\s*步骤\s*\d+\s*[:：]?/, "").trim();
+    const body = chunk.replace(STEP_NUM_HEADER, "").trim();
     blocks.push(extractActionExpected(body));
   }
-  return blocks;
+  return blocks.filter((b) => b.action || b.expected);
+}
+
+function extractPreambleBlocks(preamble: string): RawBlock[] {
+  const text = preamble
+    .replace(/^(?:用例名称|标题|名称)[:：]\s*.+$/m, "")
+    .replace(/^#\s+.+$/m, "")
+    .trim();
+  if (!text) return [];
+
+  const entry = text.match(/(?:入口|导航|路径)\s*[:：]\s*([\s\S]+)/);
+  if (entry?.[1]) {
+    const blocks: RawBlock[] = [];
+    const before = text.slice(0, entry.index).trim();
+    if (before) blocks.push(...plainPreambleBlocks(before));
+    const action = stripEntryPrefix(entry[1]);
+    if (action) blocks.push({ action, expected: "" });
+    return blocks;
+  }
+  return plainPreambleBlocks(text);
+}
+
+function plainPreambleBlocks(text: string): RawBlock[] {
+  const labeled = text.match(/^(?:前置条件|前置|前提|准备)\s*[:：]\s*([\s\S]+)/);
+  const body = (labeled?.[1] ?? text).trim();
+  if (!body) return [];
+  if (
+    labeled ||
+    looksLikePrecondition(body) ||
+    /^(前置|前提|准备)/.test(text)
+  ) {
+    return [{ action: body, expected: "" }];
+  }
+  if (/(点击|选择|进入|打开|填写|选|保存)/.test(body)) {
+    return [{ action: stripEntryPrefix(body), expected: "" }];
+  }
+  return [];
+}
+
+function stripEntryPrefix(s: string): string {
+  return s.replace(/^(?:入口|导航|路径)\s*[:：]\s*/, "").trim();
 }
 
 function parseInlinePairs(raw: string): RawBlock[] {
   // If content has 步骤： and 期望结果： pairs without 步骤 N headers
-  if (!/步骤\s*[:：]/.test(raw) && !/期望结果\s*[:：]/.test(raw)) {
+  if (!/步骤\s*[:：]/.test(raw) && !/(?:期望结果|期望|预期)\s*[:：]/.test(raw)) {
     return [];
   }
-  const parts = raw.split(/(?=(?:^|\n)\s*[-*]?\s*步骤\s*[:：])/);
+  const parts = /步骤\s*[:：]/.test(raw)
+    ? raw.split(/(?=步骤\s*[:：])/)
+    : [raw];
   const blocks: RawBlock[] = [];
   for (const part of parts) {
     if (!part.trim()) continue;
@@ -891,31 +955,44 @@ function parseInlinePairs(raw: string): RawBlock[] {
   return blocks.filter((b) => b.action || b.expected);
 }
 
+function lastExpectedLabel(
+  s: string,
+): { index: number; length: number } | null {
+  const re = /[-*]?\s*(?:期望结果|期望|预期)\s*[:：]\s*/g;
+  let last: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) last = m;
+  if (!last) return null;
+  return { index: last.index, length: last[0].length };
+}
+
 function extractActionExpected(body: string): RawBlock {
+  const s = body.replace(STEP_NUM_HEADER, "").trim();
+  const label = lastExpectedLabel(s);
+
   let action = "";
   let expected = "";
-
-  // Patterns: - 步骤：xxx  / 步骤：xxx
-  const actionMatch = body.match(
-    /(?:^|\n)\s*[-*]?\s*(?:步骤|操作)\s*[:：]\s*([\s\S]*?)(?=(?:\n\s*[-*]?\s*(?:期望结果|期望|预期)\s*[:：])|$)/,
-  );
-  const expectedMatch = body.match(
-    /(?:^|\n)\s*[-*]?\s*(?:期望结果|期望|预期)\s*[:：]\s*([\s\S]*?)$/,
-  );
-
-  if (actionMatch) {
-    action = cleanField(actionMatch[1] ?? "");
-  }
-  if (expectedMatch) {
-    expected = cleanField(expectedMatch[1] ?? "");
+  if (label) {
+    action = stripActionLabel(s.slice(0, label.index));
+    expected = cleanField(s.slice(label.index + label.length));
+  } else {
+    action = stripActionLabel(s);
   }
 
-  // If no labeled fields, whole body is action
   if (!action && !expected) {
-    action = cleanField(body);
+    action = cleanField(s);
   }
 
+  action = stripEntryPrefix(action);
   return { action, expected };
+}
+
+function stripActionLabel(s: string): string {
+  return cleanField(
+    s
+      .replace(/^\s*[-*]?\s*(?:步骤|操作)\s*[:：]\s*/, "")
+      .replace(/[,，;；、]+$/u, ""),
+  );
 }
 
 function cleanField(s: string): string {

@@ -407,6 +407,26 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
     });
   });
 
+  it("text input miss does not fall back to aiAct", async () => {
+    vi.spyOn(locators, "tryTextInputFill").mockResolvedValue("miss");
+    const aiAct = vi.fn(async () => undefined);
+    const ui = new TestDriver(
+      stubAgent({ aiAct }),
+      fakePage(),
+      "playwright_first",
+    );
+    await expect(
+      ui.act("将「名称」输入为「自动化测试-周度」"),
+    ).rejects.toThrow(/未找到可编辑的「名称」输入框/);
+    expect(aiAct).not.toHaveBeenCalled();
+    expect(ui.getLastExec()).toEqual({
+      backend: "playwright",
+      modelCalls: 0,
+      strategy: "text-input",
+      fallbackReason: "locator-miss",
+    });
+  });
+
   it("quoted click miss does not fall back to aiAct", async () => {
     vi.spyOn(locators, "tryQuotedClick").mockResolvedValue("miss");
     const aiAct = vi.fn(async () => undefined);
@@ -714,6 +734,66 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             expect(
               await page.locator("input.susar-checkbox-input").first().isChecked(),
             ).toBe(true);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "将「名称」输入为 fills susar-input and does not call Midscene",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="新增">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>名称</label></div>
+               <div class="susar-form-item-control">
+                 <input id="name" class="susar-input" />
+               </div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>化合物</label></div>
+               <div class="susar-select">
+                 <input type="search" class="susar-select-selection-search-input" />
+               </div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>开始时间</label></div>
+               <div class="susar-picker">
+                 <input readonly class="susar-picker-input" value="" />
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("将「名称」输入为「自动化测试-周度」");
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "text-input",
+            });
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#name").inputValue()).toBe(
+              "自动化测试-周度",
+            );
+
+            await ui.act("将「名称」清空");
+            expect(ui.getLastExec()?.strategy).toBe("text-clear");
+            expect(await page.locator("#name").inputValue()).toBe("");
+
+            await expect(
+              ui.act("将「化合物」输入为「A1」"),
+            ).rejects.toThrow(/不会回退视觉模型/);
+            await expect(
+              ui.act("将「开始时间」输入为「2026-08-20 10:00:00」"),
+            ).rejects.toThrow(/不会回退视觉模型/);
+            expect(aiAct).not.toHaveBeenCalled();
           },
         );
       },
@@ -1888,6 +1968,380 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
                 fields: [{ name: "类型", error: true }],
               }),
             ).rejects.toThrow(/类型.*校验失败/);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 弹出弹窗字段清单 uses required class, not aiAssert",
+      async () => {
+        const html = `<!doctype html>
+           <div role="dialog" aria-label="新增">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label">
+                 <label class="susar-form-item-required">名称</label>
+               </div>
+               <input class="susar-input" />
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label">
+                 <label class="susar-form-item-required">导出类型</label>
+               </div>
+               <div class="susar-select"><div class="susar-select-selector">请选择</div></div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>化合物</label></div>
+               <div class="susar-select"><div class="susar-select-selector">请选择</div></div>
+             </div>
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>描述</label></div>
+               <textarea class="susar-input"></textarea>
+             </div>
+           </div>`;
+        await withHtml(html, async (page) => {
+          const aiAssert = vi.fn(async () => undefined);
+          const ui = makeDriver(
+            page,
+            "playwright_first",
+            stubAgent({ aiAssert }),
+          );
+          const sentence =
+            "「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填";
+          await expect(ui.assert({ instruction: sentence })).rejects.toThrow(
+            /化合物.*必填/,
+          );
+          expect(aiAssert).not.toHaveBeenCalled();
+          expect(ui.getLastExec()).toEqual({
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "dialog-fields",
+          });
+        });
+        await withHtml(
+          html.replace(
+            "<label>化合物</label>",
+            '<label class="susar-form-item-required">化合物</label>',
+          ),
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await ui.assert({
+              instruction:
+                "弹出「新增」弹窗，字段为：名称（必填）、导出类型（必填）、化合物（必填）、描述（选填）",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("dialog-fields");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 弹窗关闭 waits for dialog gone and toast, not a screenshot",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div id="root">
+             <div role="dialog" aria-label="新增" class="susar-modal">弹窗</div>
+             <div class="susar-modal-wrap" style="display:block">mask</div>
+           </div>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            const pending = ui.assert({
+              instruction: "弹窗关闭，提示「新增成功」",
+            });
+            await new Promise((r) => setTimeout(r, 80));
+            await page.evaluate(`(() => {
+              document.querySelector("[role='dialog']")?.remove();
+              document.querySelector(".susar-modal-wrap")?.remove();
+              const toast = document.createElement("div");
+              toast.className = "susar-message-notice";
+              toast.textContent = "新增成功";
+              document.body.appendChild(toast);
+            })()`);
+            await pending;
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "dismiss-result",
+            });
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 将「搜索框」输入为 fills Input.Search and does not press Enter",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <span class="susar-input-search susar-input-affix-wrapper">
+             <input class="susar-input" placeholder="请输入名称" value="" />
+             <button type="button" class="susar-input-search-button">搜</button>
+           </span>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__enter = 0;
+              document.querySelector("input")?.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") window.__enter += 1;
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("将「搜索框」输入为「自动化测试-周度」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("text-input");
+            const value = await page.locator("input.susar-input").inputValue();
+            expect(value).toBe("自动化测试-周度");
+            expect(await page.evaluate("window.__enter")).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「搜索图标」 clicks the Input.Search button, not a named 搜索图标",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <span class="susar-input-search susar-input-affix-wrapper">
+             <input class="susar-input" placeholder="请输入名称" value="自动化测试-周度" />
+             <button type="button" class="susar-input-search-button" id="search-btn">
+               <span class="anticon anticon-search" aria-label="search"></span>
+             </button>
+           </span>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__clicked = 0;
+              document.getElementById("search-btn")?.addEventListener("click", () => {
+                window.__clicked += 1;
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「搜索图标」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("quoted-click");
+            expect(await page.evaluate("window.__clicked")).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「搜索图标」 with no button presses Enter in the search input",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <span class="susar-input-search">
+             <input class="susar-input" placeholder="请输入名称" />
+           </span>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__enter = 0;
+              document.querySelector("input")?.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") window.__enter += 1;
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「搜索图标」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.evaluate("window.__enter")).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 列表第一行 reads the header cell, not the second row",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell">名称</th>
+                       <th class="susar-table-cell">任务列表</th>
+                     </tr>
+                   </thead>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-measure-row">
+                       <td></td><td>2</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">自动化测试-周度</td>
+                       <td class="susar-table-cell">0</td>
+                     </tr>
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">测试周度</td>
+                       <td class="susar-table-cell">2</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await ui.assert({
+              instruction: "列表第一行「任务列表」为 0",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("first-row");
+            await expect(
+              ui.assert({ instruction: "列表第一行「任务列表」为 4" }),
+            ).rejects.toThrow(/实际为「0」/);
+            expect(aiAssert).not.toHaveBeenCalled();
+            await page.evaluate(`(() => {
+              const toast = document.createElement("div");
+              toast.className = "susar-message-notice";
+              toast.textContent = "新增成功";
+              document.body.appendChild(toast);
+            })()`);
+            await ui.assert({
+              instruction:
+                "弹窗关闭，提示「新增成功」，列表第一行出现该数据，任务列表数字为 0",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("first-row");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 列表均含 / 不只含 reads name cells and pagination, not VL",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell">名称</th>
+                       <th class="susar-table-cell">任务列表</th>
+                     </tr>
+                   </thead>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">自动化测试-月度</td>
+                       <td class="susar-table-cell">0</td>
+                     </tr>
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">自动化测试-周度</td>
+                       <td class="susar-table-cell">0</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>
+           <ul class="susar-pagination">
+             <li class="susar-pagination-item susar-pagination-item-1 susar-pagination-item-active">1</li>
+           </ul>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await ui.assert({
+              instruction: "列表「名称」不只含「自动化测试-周度」",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("list-filter");
+            await ui.assert({ instruction: "分页在第 1 页" });
+            await expect(
+              ui.assert({
+                instruction: "列表「名称」均含「自动化测试-周度」",
+              }),
+            ).rejects.toThrow(/均应含/);
+            expect(aiAssert).not.toHaveBeenCalled();
+            await page.evaluate(`(() => {
+              const first = document.querySelector(".susar-table-body td");
+              if (first) first.textContent = "自动化测试-周度-2";
+            })()`);
+            await ui.assert({
+              instruction:
+                "列表「名称」均含「自动化测试-周度」；分页在第 1 页",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 弹窗关闭 throws if the dialog stays open",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="新增">仍开着</div>
+           <div class="susar-modal-wrap">mask</div>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await expect(
+              ui.assert({ instruction: "弹窗关闭" }),
+            ).rejects.toThrow(/弹窗应关闭/);
+            expect(aiAssert).not.toHaveBeenCalled();
           },
         );
       },

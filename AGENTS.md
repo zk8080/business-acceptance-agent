@@ -13,7 +13,7 @@
 - 判定「这句能不能走 DOM」用冻结启发式（`packages/schema` 解析 + `packages/drivers` 路由），**不要为此再调 LLM**。
 - daemon 是唯一执行权威；Web / CLI 只打 HTTP。前端不直连 CDP、大模型或 Jira。
 - `ui_driver_mode=midscene` 时未配密钥必须失败；**禁止**静默 noop 当验收通过。
-- 同时只跑 1 个 execute。运行中暂停只在步骤之间停车，**不改 job 状态**。
+- 同时只跑 1 个 execute。运行中暂停只在步骤之间停车，**不改 job 状态**。中止同样等当前步结束，然后 job/run 标 `aborted`，不再继续。
 - 不自动登录、不填密码、不点「发送验证码」。人登录后 CDP 附着。
 
 ---
@@ -49,12 +49,18 @@
 | form-item 只认 class token **以 `-form-item` 结尾的根** | `[class*='form-item']`（会命中 `-row` / `-label` / `-control`） |
 | Select 读 `*-select-selection-item`（或 title） | 读内部空 `type=search`（`assertDom` 会变成「(空)」） |
 | 必填红框只认 `*-form-item-has-error` / `*-form-item-explain-error`（`fields.error: true`） | 比对「必填 / 请选择」文案；整页 `aiAssert`「都变红」 |
+| `「名称」、「导出类型」必填；「描述」选填`（可前缀 `「新增」弹窗：`）认 label `*-form-item-required`，找不到/星号不符抛错，不回退 VL。口语「弹出…字段为」只轻量收成这句，不进目录 | 用视觉模型对截图数星号；把打开时的必填星号写成「校验失败」；把整段口语焊进 parse* |
+| `弹窗关闭，提示「新增成功」` 等遮罩卸掉 + message，点保存后不要立刻截图 | 保存成功立刻 `aiAssert`（弹窗还开着）；把「能保存成功」当弹窗关闭 |
+| `列表第一行「任务列表」为 0`：关键词是「列表第一行」，先等弹窗关再按表头读第一行 | 对截图猜第几行；用「新增成功」当路由去等弹窗 |
+| 搜索框 `将「搜索框」输入为「文案」` 走列表 Input.Search / placeholder「请输入」，**只填不提交**。提交写 `点击「搜索图标」`（点 `*-input-search-button` 或外壳里的放大镜；没有按钮才回车） | 按 form-item label「搜索框」找；按字面找按钮文案「搜索图标」；把回车焊进「输入为」 |
+| 搜索结果 `列表「名称」均含「关键字」`；清空后再搜 `列表「名称」不只含「关键字」`；`分页在第 1 页`。按表头读可见行 | 写「恢复全量列表」「该关键字」让视觉模型猜；编造「共 N 条」；对截图数行 |
 | checkbox 先找 `label.susar-checkbox-wrapper` | `[class*='-checkbox-wrapper']` |
 | 读 label / option 用 `evaluate()` | `innerText()`（布局动画时默认等稳定 30s × N） |
 | 滚动只改已解析容器的 `scrollTop` / `scrollLeft` | 裸 `scrollIntoViewIfNeeded`（会带动整页） |
 | `hasText` 用整段边界（`A1` 不得命中 `A10`） | 子串模糊点选项 |
 | `visibleCount === 1` 才点 | `locator.count()` 当可见数；多壳时不要自己排 z-index |
 | 单日 `将「报告日期」填 YYYY-MM-DD`；区间 `开始填 …、结束填 …`。点 `*-picker-cell-in-view[title=…]` | 把单日句塞进 RangePicker；`fill` readonly 日期 input；Esc/Enter 关日历（会关 Modal 或误保存）；TimePicker / 日期时间（未做） |
+| 普通输入 `将「名称」输入为「文案」`；清空 `将「描述」清空`。form-item 根上可编辑 input/textarea | 用日期的「填」写文本；`fill` Select search / readonly picker；找不到回退 `aiInput` |
 | `locator.evaluate(fn, arg, { timeout })` 超时在**第三参** | `evaluate(fn, { timeout: 800 })`（第二参是 arg，默认仍 30s；化合物选完后「生成任务的项目」会卡数分钟） |
 
 `assertDom` 失败不回退 VL。无 `until` 的 `singleAction` 滚动仍走今日 `aiScroll`。
@@ -65,11 +71,11 @@
 
 | 意图 | 位置 |
 |------|------|
-| 句式能不能走 PW | `packages/schema`：`dropdown-act.ts` / `checkbox-act.ts` / `date-act.ts` / `field-state.ts` / `plain-case.ts` |
-| 点击 / 筛选 / 收起 / 滚动 / 日期点格 | `packages/drivers/src/ui/locators.ts` |
+| 句式能不能走 PW | `packages/schema`：`dropdown-act.ts` / `checkbox-act.ts` / `date-act.ts` / `input-act.ts` / `list-assert.ts` / `field-state.ts` / `plain-case.ts` |
+| 点击 / 筛选 / 收起 / 滚动 / 日期点格 / 普通输入 / 搜索图标 / 列表列 | `packages/drivers/src/ui/locators.ts` |
 | 字段断言、label、可见性、必填红框 class | `packages/drivers/src/ui/dom-assert.ts` |
 | 步路由（PW → 抛错或 VL） | `packages/drivers/src/ui/midscene-ui-driver.ts` |
-| 绿/灰预览（将走 PW / VL） | `previewFormStep`（`field-state.ts`）+ `apps/web` `AssetsPage` |
+| 绿/灰预览（将走 PW / VL） | `previewFormStep`（`field-state.ts`）+ `apps/web` `AssetsPage`。卡片有操作+期望时，两边都能走 DOM 才标绿；一边 PW 一边 VL 标「操作 Playwright · 期望视觉」，不要当成点击也走了视觉 |
 | policy 解析 | `packages/ports/src/exec-policy.ts`；注入在 `apps/daemon` `composition.resolveUi` |
 
 路由关在 driver。skill 只认 `UiTools`，不要让 skill 知道 Playwright / Midscene。
@@ -85,6 +91,7 @@
 | 文档 | 何时 |
 |------|------|
 | `docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md` 文首交接 | 动 UiDriver / 用例句式 / policy **之前** |
+| `docs/CASE-STEP-COMPILE.design.md` | 编写期编译（目录 / 规则 / 门禁 / 来源正文） |
 | `docs/SPEC.md` | 产品与架构红线 |
 | `docs/LAYOUT.md` | 包依赖白名单 |
 | `docs/DATA.md` | SQLite、settings、artifacts |

@@ -37,6 +37,13 @@ describe("parseDateAct", () => {
     expect(parseDateAct("将「类型」选择为「按项目生成中心任务」")).toBeNull();
   });
 
+  it("rejects time-of-day so DateTime cannot masquerade as a date", () => {
+    expect(parseDateAct("将「报告日期」填 2026-07-01 12:00")).toBeNull();
+    expect(
+      parseDateAct("将「开始时间」填 2026-08-20 10:00:00"),
+    ).toBeNull();
+  });
+
   it("rejects first-visible / incomplete range / no quotes", () => {
     expect(
       parseDateAct("将「个例任务分发时间」开始填第一个可见日期"),

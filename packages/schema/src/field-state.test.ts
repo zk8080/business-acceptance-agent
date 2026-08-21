@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   formatAssertDomPlain,
   inferFieldNameFromContext,
+  parseDialogFieldsAssert,
+  parseDismissResultAssert,
+  parseFirstRowAssert,
+  parseRequiredMarkAsserts,
+  rewriteOralFieldMarks,
   parseDomAssertAct,
   parseFieldErrorAsserts,
   parseFieldStateAssert,
@@ -42,6 +47,135 @@ describe("parseFieldStateAssert", () => {
         "生成任务的中心字段已有选中值；「生成任务的中心名称」有自动带出的名称且只读",
       ),
     ).toBeNull();
+  });
+});
+
+describe("parseDismissResultAssert", () => {
+  it("parses catalog 弹窗关闭 / 提示 / combined", () => {
+    expect(parseDismissResultAssert("弹窗关闭")).toEqual({
+      closeDialog: true,
+    });
+    expect(parseDismissResultAssert("提示「新增成功」")).toEqual({
+      closeDialog: false,
+      toast: "新增成功",
+    });
+    expect(parseDismissResultAssert("弹窗关闭，提示「新增成功」")).toEqual({
+      closeDialog: true,
+      toast: "新增成功",
+    });
+  });
+
+  it("keeps table prose as remainder so 存量 still waits for the dialog", () => {
+    expect(
+      parseDismissResultAssert(
+        "弹窗关闭，提示「新增成功」，列表第一行出现该数据，任务列表数字为 0",
+      ),
+    ).toEqual({
+      closeDialog: true,
+      toast: "新增成功",
+      remainder: "列表第一行出现该数据，任务列表数字为 0",
+    });
+  });
+
+  it("uses 列表第一行 as the gate, 新增成功 only as toast", () => {
+    expect(
+      parseDismissResultAssert(
+        "新增成功，且数据排到列表第一行（新建数据在最前）",
+      ),
+    ).toEqual({
+      closeDialog: true,
+      toast: "新增成功",
+      remainder: "数据排到列表第一行（新建数据在最前）",
+    });
+    expect(parseDismissResultAssert("新增成功")).toBeNull();
+    expect(parseDismissResultAssert("列表第一行「任务列表」为 0")).toEqual({
+      closeDialog: true,
+      remainder: "列表第一行「任务列表」为 0",
+    });
+  });
+});
+
+describe("parseFirstRowAssert", () => {
+  it("parses catalog 列表第一行「列」为 值", () => {
+    expect(parseFirstRowAssert("列表第一行「任务列表」为 0")).toEqual({
+      column: "任务列表",
+      value: "0",
+    });
+  });
+
+  it("rewrites oral 任务列表数字为 0", () => {
+    expect(
+      parseFirstRowAssert(
+        "列表第一行出现该数据，任务列表数字为 0",
+      ),
+    ).toEqual({
+      column: "任务列表",
+      value: "0",
+    });
+  });
+});
+
+describe("parseRequiredMarkAsserts", () => {
+  const fields = [
+    { name: "名称", required: true },
+    { name: "导出类型", required: true },
+    { name: "化合物", required: true },
+    { name: "描述", required: false },
+  ];
+
+  it("parses catalog 「字段」必填；「字段」选填 in one step", () => {
+    expect(
+      parseRequiredMarkAsserts(
+        "「名称」、「导出类型」、「化合物」必填；「描述」选填",
+      ),
+    ).toEqual({ fields });
+    expect(
+      parseRequiredMarkAsserts(
+        "「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填",
+      ),
+    ).toEqual({ scope: "新增", fields });
+  });
+
+  it("does not treat oral 弹出…字段为 as catalog", () => {
+    expect(
+      parseRequiredMarkAsserts(
+        "弹出「新增」弹窗，字段为：名称（必填）、描述（选填）",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("rewriteOralFieldMarks + parseDialogFieldsAssert", () => {
+  it("rewrites oral inventory into catalog, still one step", () => {
+    expect(
+      rewriteOralFieldMarks(
+        "弹出「新增」弹窗，字段为：名称（必填）、导出类型（必填）、化合物（必填）、描述（选填）",
+      ),
+    ).toBe(
+      "「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填",
+    );
+    expect(
+      parseDialogFieldsAssert(
+        "弹出「新增」弹窗，字段为：名称（必填）、导出类型（必填）、化合物（必填）、描述（选填）",
+      ),
+    ).toEqual({
+      scope: "新增",
+      fields: [
+        { name: "名称", required: true },
+        { name: "导出类型", required: true },
+        { name: "化合物", required: true },
+        { name: "描述", required: false },
+      ],
+    });
+  });
+
+  it("rejects compound success / close sentences", () => {
+    expect(
+      parseDialogFieldsAssert(
+        "弹出「新增」弹窗，字段为：名称（必填），提示成功",
+      ),
+    ).toBeNull();
+    expect(parseDialogFieldsAssert("弹出「新增」弹窗")).toBeNull();
   });
 });
 
@@ -227,6 +361,80 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     expect(form.steps[0]?.action).toBe("");
     expect(form.steps[0]?.expected).toBe("「生成任务的中心名称」不可改");
     expect(form.steps[0]?.expected).not.toMatch(/DOM断言|scope=/);
+  });
+
+  it("renders required/optional marks as catalog, still one step", () => {
+    expect(
+      formatAssertDomPlain({
+        scope: "新增",
+        mustShow: ["名称", "描述"],
+        fields: [
+          { name: "名称", required: true },
+          { name: "描述", required: false },
+        ],
+      }),
+    ).toEqual({
+      action: "",
+      expected: "「新增」弹窗：「名称」必填；「描述」选填",
+    });
+  });
+
+  it("promotes dialog field inventory into assertDom", () => {
+    const yaml = promoteCaseYamlSteps({
+      id: "t",
+      name: "t",
+      preconditions: ["session.ready"],
+      steps: [
+        { act: "点击「新增」" },
+        {
+          assert:
+            "弹出「新增」弹窗，字段为：名称（必填）、导出类型（必填）、化合物（必填）、描述（选填）",
+        },
+      ],
+    });
+    expect(yaml.steps[1]).toEqual({
+      assertDom: {
+        scope: "新增",
+        mustShow: ["名称", "导出类型", "化合物", "描述"],
+        fields: [
+          { name: "名称", required: true },
+          { name: "导出类型", required: true },
+          { name: "化合物", required: true },
+          { name: "描述", required: false },
+        ],
+      },
+    });
+  });
+
+  it("form save splits click + dialog inventory into act + assertDom", () => {
+    const yaml = formToCaseYaml(
+      emptyCaseForm({
+        name: "t",
+        slug: "t-dialog-fields",
+        steps: [
+          {
+            key: "a",
+            kind: "step",
+            action: "点击「新增」",
+            expected:
+              "弹出「新增」弹窗，字段为：名称（必填）、描述（选填）",
+          },
+        ],
+      }),
+    );
+    expect(yaml.steps).toEqual([
+      { act: "点击「新增」" },
+      {
+        assertDom: {
+          scope: "新增",
+          mustShow: ["名称", "描述"],
+          fields: [
+            { name: "名称", required: true },
+            { name: "描述", required: false },
+          ],
+        },
+      },
+    ]);
   });
 
   it("renders several required errors as 校验失败", () => {
@@ -458,5 +666,158 @@ describe("previewFormStep", () => {
         { policy: "playwright_first" },
       ).backend,
     ).toBe("midscene");
+  });
+
+  it("marks 输入为 / 清空 as PW, and 点击「新增」按钮 as quoted click", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「名称」输入为「自动化测试-周度」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「描述」清空",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「名称」填「自动化测试」",
+        expected: "",
+      }).backend,
+    ).toBe("midscene");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「新增」按钮",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「搜索框」输入为「自动化测试-周度」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「搜索图标」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+  });
+
+  it("marks 「字段」必填/选填 as PW, including click + inventory", () => {
+    const expected =
+      "「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填";
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected,
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「新增」",
+        expected,
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected:
+          "弹出「新增」弹窗，字段为：名称（必填）、导出类型（必填）、化合物（必填）、描述（选填）",
+      }).backend,
+    ).toBe("playwright");
+  });
+
+  it("marks 弹窗关闭，提示 and first-row cell as PW", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected: "弹窗关闭，提示「新增成功」",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「保存」",
+        expected:
+          "弹窗关闭，提示「新增成功」，列表第一行出现该数据，任务列表数字为 0",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected: "列表第一行「任务列表」为 0",
+      }).backend,
+    ).toBe("playwright");
+  });
+
+  it("does not paint a click green when the expected is still VL", () => {
+    const preview = previewFormStep({
+      key: "s",
+      kind: "step",
+      action: "点击「保存」",
+      expected: "弹窗关闭，提示「新增成功」，列表第一行出现该数据",
+    });
+    expect(preview.backend).toBe("midscene");
+    expect(preview.mixed).toBe(true);
+    expect(preview.label).toBe("操作 Playwright · 期望视觉");
+    expect(preview.hint).toMatch(/期望仍走视觉/);
+  });
+
+  it("pairs 点击「搜索图标」 with a list-filter expected as mixed, not all-VL", () => {
+    const preview = previewFormStep({
+      key: "s",
+      kind: "step",
+      action: "点击「搜索图标」",
+      expected: "列表只剩名称含该关键字的行，分页回到第 1 页",
+    });
+    expect(preview.backend).toBe("midscene");
+    expect(preview.mixed).toBe(true);
+    expect(preview.label).toBe("操作 Playwright · 期望视觉");
+  });
+
+  it("marks catalog list-filter expected as PW, including click + 均含", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected: "列表「名称」均含「自动化测试-周度」；分页在第 1 页",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「搜索图标」",
+        expected: "列表「名称」不只含「自动化测试-周度」",
+      }).backend,
+    ).toBe("playwright");
   });
 });

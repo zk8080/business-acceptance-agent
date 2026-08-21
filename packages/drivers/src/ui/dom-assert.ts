@@ -529,6 +529,69 @@ async function readFieldHasError(
   return found;
 }
 
+async function readFieldRequired(
+  scope: Locator,
+  name: string,
+): Promise<boolean | "miss"> {
+  const found = await scope
+    .evaluate(
+      (root: ErrorWalkEl, want: string) => {
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const wantN = norm(want);
+        const vis = (el: ErrorWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isItemRoot = (el: ErrorWalkEl) => {
+          for (const c of el.classList) {
+            if (/(^|-)form-item$/.test(c)) return true;
+          }
+          return false;
+        };
+        const tokenRequired = (el: ErrorWalkEl) => {
+          for (const c of el.classList) {
+            if (/required-mark-optional/.test(c)) continue;
+            if (/required-mark-hidden/.test(c)) continue;
+            if (/(^|-)form-item-required$/.test(c)) return true;
+            if (/(^|-)form-item-required-mark$/.test(c)) return true;
+          }
+          return false;
+        };
+        for (const item of [...root.querySelectorAll("*")].filter(isItemRoot)) {
+          if (!vis(item)) continue;
+          let label = "";
+          for (const n of item.querySelectorAll("*")) {
+            for (const c of n.classList) {
+              if (/(^|-)form-item-label$/.test(c)) label += n.textContent || "";
+            }
+          }
+          if (!label) {
+            for (const n of item.querySelectorAll("label")) {
+              label += n.textContent || "";
+            }
+          }
+          if (norm(label) !== wantN) continue;
+          if (tokenRequired(item)) return true;
+          for (const n of item.querySelectorAll("*")) {
+            if (tokenRequired(n)) return true;
+          }
+          return false;
+        }
+        return null;
+      },
+      name,
+      { timeout: 2_000 },
+    )
+    .catch(() => null);
+  if (found === null) return "miss";
+  return found;
+}
+
 async function assertDomFields(
   scope: Locator,
   fields: AssertDomField[],
@@ -551,6 +614,21 @@ async function assertDomFields(
         }
         if (field.error === false && hasError) {
           errors.push(`「${name}」不应有校验错误 class`);
+        }
+      }
+      if (field.required !== undefined) {
+        const isRequired = await readFieldRequired(scope, name);
+        if (isRequired === "miss") {
+          errors.push(`assertDom 未找到字段「${name}」的表单项`);
+          continue;
+        }
+        if (field.required && !isRequired) {
+          errors.push(
+            `「${name}」应为必填（label *-form-item-required），实际无必填星号 class`,
+          );
+        }
+        if (field.required === false && isRequired) {
+          errors.push(`「${name}」应为选填，DOM 上仍有必填星号 class`);
         }
       }
       const needsControl =

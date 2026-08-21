@@ -6,7 +6,7 @@ import type {
   SuiteRepo,
   UiExecBackend,
 } from "@baa/ports";
-import type { SessionStatus } from "@baa/schema";
+import { deriveCompileStatus, type SessionStatus } from "@baa/schema";
 
 export interface WorkbenchCaseItem {
   id: string;
@@ -18,6 +18,7 @@ export interface WorkbenchCaseItem {
   lastStatus?: string | null;
   /** Newest-first status list for sparkline (length 5–8). */
   history?: string[];
+  compileStatus?: "uncompiled" | "compiled" | "source_updated";
 }
 
 export interface WorkbenchLatestCase {
@@ -87,6 +88,8 @@ export interface WorkbenchResponse {
   runningCaseId: string | null;
   /** Operator paused the active execute; current step still finishes. */
   paused: boolean;
+  /** Operator requested abort; current step still finishes, then run becomes aborted. */
+  aborting: boolean;
 }
 
 export interface WorkbenchDeps {
@@ -345,6 +348,10 @@ export async function buildWorkbench(
       groupKey: c.groupKey || "ungrouped",
       lastStatus: hist[0]?.status ?? null,
       history: hist.map((h) => h.status),
+      compileStatus: deriveCompileStatus({
+        compiledFromFingerprint: c.compiledFromFingerprint,
+        sourceFingerprint: c.sourceFingerprint,
+      }),
     });
   }
 
@@ -574,5 +581,6 @@ export async function buildWorkbench(
     busyJobId: busyJob?.id ?? null,
     runningCaseId,
     paused: false,
+    aborting: false,
   };
 }

@@ -108,6 +108,60 @@ function mapRunStep(row: RunStepRow): RunStepRecord {
   };
 }
 
+function mergeAbortSummary(raw: string | null, reason: string): string {
+  let prev: Record<string, unknown> = {};
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        prev = parsed as Record<string, unknown>;
+      }
+    } catch {
+      prev = {};
+    }
+  }
+  return JSON.stringify({
+    ...prev,
+    reason,
+    passed: false,
+    aborted: true,
+  });
+}
+
+function abortOneRun(
+  db: SqliteDb,
+  runId: string,
+  reason: string,
+  ts: string,
+): void {
+  const row = db
+    .prepare(`SELECT summary_json FROM runs WHERE id = ?`)
+    .get(runId) as { summary_json: string | null } | undefined;
+  if (!row) return;
+  db.prepare(
+    `UPDATE runs SET status = 'aborted', summary_json = ?, finished_at = ?
+     WHERE id = ? AND status = 'running'`,
+  ).run(mergeAbortSummary(row.summary_json, reason), ts, runId);
+  db.prepare(
+    `UPDATE run_cases SET status = 'aborted',
+       error_message = COALESCE(error_message, ?),
+       finished_at = COALESCE(finished_at, ?)
+     WHERE run_id = ? AND status = 'running'`,
+  ).run(reason, ts, runId);
+  db.prepare(
+    `UPDATE run_cases SET status = 'skipped', finished_at = ?
+     WHERE run_id = ? AND status = 'pending'`,
+  ).run(ts, runId);
+  db.prepare(
+    `UPDATE run_steps SET status = 'aborted',
+       error_message = COALESCE(error_message, ?),
+       finished_at = COALESCE(finished_at, ?)
+     WHERE status = 'running' AND run_case_id IN (
+       SELECT id FROM run_cases WHERE run_id = ?
+     )`,
+  ).run(reason, ts, runId);
+}
+
 export function createSqliteRunRepo(db: SqliteDb): RunRepo {
   return {
     async create(input: CreateRunInput) {
@@ -358,55 +412,18 @@ export function createSqliteRunRepo(db: SqliteDb): RunRepo {
       }));
     },
 
+    async abortRun(runId, reason) {
+      abortOneRun(db, runId, reason, nowIso());
+    },
+
     async abortRunning(reason) {
       const ts = nowIso();
       const running = db
-        .prepare(`SELECT id, summary_json FROM runs WHERE status = 'running'`)
-        .all() as { id: string; summary_json: string | null }[];
-
-      const mergeSummary = (raw: string | null): string => {
-        let prev: Record<string, unknown> = {};
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw) as unknown;
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              prev = parsed as Record<string, unknown>;
-            }
-          } catch {
-            prev = {};
-          }
-        }
-        return JSON.stringify({
-          ...prev,
-          reason,
-          passed: false,
-          aborted: true,
-        });
-      };
+        .prepare(`SELECT id FROM runs WHERE status = 'running'`)
+        .all() as { id: string }[];
 
       for (const run of running) {
-        db.prepare(
-          `UPDATE runs SET status = 'aborted', summary_json = ?, finished_at = ?
-           WHERE id = ?`,
-        ).run(mergeSummary(run.summary_json), ts, run.id);
-        db.prepare(
-          `UPDATE run_cases SET status = 'aborted',
-             error_message = COALESCE(error_message, ?),
-             finished_at = COALESCE(finished_at, ?)
-           WHERE run_id = ? AND status = 'running'`,
-        ).run(reason, ts, run.id);
-        db.prepare(
-          `UPDATE run_cases SET status = 'skipped', finished_at = ?
-           WHERE run_id = ? AND status = 'pending'`,
-        ).run(ts, run.id);
-        db.prepare(
-          `UPDATE run_steps SET status = 'aborted',
-             error_message = COALESCE(error_message, ?),
-             finished_at = COALESCE(finished_at, ?)
-           WHERE status = 'running' AND run_case_id IN (
-             SELECT id FROM run_cases WHERE run_id = ?
-           )`,
-        ).run(reason, ts, run.id);
+        abortOneRun(db, run.id, reason, ts);
       }
 
       db.prepare(

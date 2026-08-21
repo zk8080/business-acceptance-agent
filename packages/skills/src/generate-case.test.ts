@@ -111,6 +111,18 @@ describe("generateCaseFromPlain", () => {
     expect(system).toContain("kind=scroll + until");
     expect(system).toContain("distance 恒为 null");
     expect(system).toMatch(/不要输出 scrollType/);
+    expect(system).toContain("开始填");
+    expect(system).toContain("将「报告日期」填");
+    expect(system).toContain("将「名称」输入为");
+    expect(system).toContain("将「描述」清空");
+    expect(system).toContain("「名称」、「导出类型」、「化合物」必填；「描述」选填");
+    expect(system).toContain("弹窗关闭，提示「新增成功」");
+    expect(system).toContain("列表第一行「任务列表」为 0");
+    expect(system).toContain("用「填」写普通文本");
+    expect(system).toContain("不要用大白话当最终步骤");
+    expect(system).toContain("禁止收成");
+    expect(system).not.toContain("任意一个可见的试验编号");
+    expect(system).not.toContain("普通文本输入（合同编号、流水号等）保持原文");
     expect(result.yamlBody).toContain("until:");
     expect(result.yamlBody).toContain("合同编号");
     expect(result.yamlBody).not.toMatch(/scrollType:/);

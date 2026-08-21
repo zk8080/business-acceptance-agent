@@ -21,4 +21,9 @@ export {
   type GenerateCaseResult,
   type LlmComplete,
 } from "./generate-case.js";
+export {
+  rewriteUncanonicalSteps,
+  type CompileRewriteInput,
+  type CompileRewriteOutput,
+} from "./compile-rewrite.js";
 

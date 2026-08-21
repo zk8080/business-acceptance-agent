@@ -66,4 +66,69 @@ describe("createSqliteRunRepo.updateRunStep", () => {
     expect(JSON.parse(listed[0]!.stepPayloadJson)).toEqual(payload);
     db.close();
   });
+
+  it("abortRun marks running case/step aborted and pending skipped", async () => {
+    const db = openDatabase(":memory:");
+    migrate(db, migrationsDir);
+    const jobs = createSqliteJobRepo(db);
+    const runs = createSqliteRunRepo(db);
+
+    await jobs.create({
+      id: "job-2",
+      type: "execute",
+      payloadJson: "{}",
+    });
+    await jobs.transition("job-2", "queued", "running", {
+      startedAt: new Date().toISOString(),
+    });
+    await runs.create({
+      id: "run-2",
+      jobId: "job-2",
+      trigger: "api",
+      targetType: "suite",
+      targetId: "suite-1",
+      targetSnapshotJson: "{}",
+      onCaseFail: "continue",
+    });
+    await runs.createRunCase({
+      id: "rc-run",
+      runId: "run-2",
+      caseId: "c1",
+      caseSlug: "one",
+      caseName: "one",
+      caseYamlSnapshot: "id: one\nname: one\nsteps: []\n",
+      position: 0,
+      status: "running",
+    });
+    await runs.createRunCase({
+      id: "rc-pend",
+      runId: "run-2",
+      caseId: "c2",
+      caseSlug: "two",
+      caseName: "two",
+      caseYamlSnapshot: "id: two\nname: two\nsteps: []\n",
+      position: 1,
+      status: "pending",
+    });
+    await runs.createRunStep({
+      id: "st-run",
+      runCaseId: "rc-run",
+      position: 0,
+      stepType: "act",
+      stepPayloadJson: "{}",
+      status: "running",
+    });
+
+    await runs.abortRun("run-2", "用户中止");
+    const run = await runs.get("run-2");
+    expect(run?.status).toBe("aborted");
+    const cases = await runs.listRunCases("run-2");
+    expect(cases.find((c) => c.id === "rc-run")?.status).toBe("aborted");
+    expect(cases.find((c) => c.id === "rc-pend")?.status).toBe("skipped");
+    const steps = await runs.listRunSteps("rc-run");
+    expect(steps[0]?.status).toBe("aborted");
+    const job = await jobs.get("job-2");
+    expect(job?.status).toBe("running");
+    db.close();
+  });
 });

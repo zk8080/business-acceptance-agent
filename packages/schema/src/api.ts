@@ -75,6 +75,41 @@ export const UpdateSettingsSchema = z.object({
 
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;
 
+/** Optional unsaved form overlay. Empty api_key uses stored/env key. Does not persist. */
+export const TestGeneratorSchema = z.object({
+  base_url: z.string().optional(),
+  model: z.string().optional(),
+  api_key: z.string().optional(),
+});
+export type TestGeneratorRequest = z.infer<typeof TestGeneratorSchema>;
+
+export const TestGeneratorResultSchema = z.object({
+  ok: z.literal(true),
+  model: z.string().nullable(),
+  latency_ms: z.number().int().nonnegative(),
+  reply_preview: z.string(),
+  source: z.string().nullable(),
+});
+export type TestGeneratorResult = z.infer<typeof TestGeneratorResultSchema>;
+
+export const TestMidsceneSchema = z.object({
+  base_url: z.string().optional(),
+  model: z.string().optional(),
+  family: z.string().optional(),
+  api_key: z.string().optional(),
+});
+export type TestMidsceneRequest = z.infer<typeof TestMidsceneSchema>;
+
+export const TestMidsceneResultSchema = z.object({
+  ok: z.literal(true),
+  model: z.string().nullable(),
+  family: z.string().nullable(),
+  latency_ms: z.number().int().nonnegative(),
+  reply_preview: z.string(),
+  source: z.string().nullable(),
+});
+export type TestMidsceneResult = z.infer<typeof TestMidsceneResultSchema>;
+
 export const CasePrioritySchema = z.enum(["p0", "p1", "p2"]);
 export type CasePriority = z.infer<typeof CasePrioritySchema>;
 
@@ -87,6 +122,8 @@ export const UpsertCaseSchema = z.object({
   priority: CasePrioritySchema.optional(),
   summary: z.string().nullable().optional(),
   groupKey: z.string().nullable().optional(),
+  /** Original paste / 大白话. Omitted on save = leave existing. */
+  sourcePlainText: z.string().nullable().optional(),
 });
 
 export type UpsertCase = z.infer<typeof UpsertCaseSchema>;
@@ -161,4 +198,93 @@ export const ImportJiraCasesResponseSchema = z.object({
 export type ImportJiraCasesResponse = z.infer<
   typeof ImportJiraCasesResponseSchema
 >;
+
+export const CompileStatusSchema = z.enum([
+  "uncompiled",
+  "compiled",
+  "source_updated",
+]);
+export type CompileStatusDto = z.infer<typeof CompileStatusSchema>;
+
+export const PreviewCountsSchema = z.object({
+  playwright: z.number().int().nonnegative(),
+  midscene: z.number().int().nonnegative(),
+});
+export type PreviewCounts = z.infer<typeof PreviewCountsSchema>;
+
+export const CompileFormStepSchema = z.object({
+  kind: z.enum(["step", "scroll"]).optional(),
+  action: z.string().optional(),
+  expected: z.string().optional(),
+  scrollTarget: z.string().optional(),
+  scrollDirection: z.enum(["up", "down", "left", "right"]).optional(),
+  scrollType: z.string().optional(),
+  scrollDistance: z.union([z.number(), z.literal("")]).optional(),
+  scrollUntil: z.string().optional(),
+});
+export type CompileFormStep = z.infer<typeof CompileFormStepSchema>;
+
+export const AcceptCompileSchema = z.object({
+  steps: z.array(CompileFormStepSchema).min(1),
+});
+export type AcceptCompileRequest = z.infer<typeof AcceptCompileSchema>;
+
+export const StepPreviewDtoSchema = z.object({
+  backend: z.enum(["playwright", "midscene"]),
+  label: z.string(),
+  hint: z.string(),
+  canRewrite: z.boolean().optional(),
+  mixed: z.boolean().optional(),
+});
+
+export const CompileCandidateStepSchema = CompileFormStepSchema.extend({
+  key: z.string(),
+  sourceIndex: z.number().int().nonnegative(),
+  splitOffset: z.number().int().nonnegative(),
+  gate: StepPreviewDtoSchema,
+  canonical: z.boolean(),
+  reason: z.string().nullable(),
+  ruleApplied: z.string().optional(),
+});
+export type CompileCandidateStep = z.infer<typeof CompileCandidateStepSchema>;
+
+export const CaseListItemSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  status: z.string(),
+  priority: z.string(),
+  summary: z.string().nullable(),
+  groupKey: z.string().nullable(),
+  updatedAt: z.string(),
+  compileStatus: CompileStatusSchema,
+  sourceFingerprint: z.string().nullable(),
+  compiledFromFingerprint: z.string().nullable(),
+  previewCounts: PreviewCountsSchema,
+});
+export type CaseListItem = z.infer<typeof CaseListItemSchema>;
+
+export const CaseDetailSchema = CaseListItemSchema.extend({
+  yamlBody: z.string(),
+  sourceType: z.string(),
+  sourceRef: z.string().nullable(),
+  sourceUrl: z.string().nullable(),
+  createdAt: z.string(),
+  sourceYamlBody: z.string().nullable(),
+  sourcePlainText: z.string().nullable(),
+  executionDiverged: z.boolean(),
+});
+export type CaseDetail = z.infer<typeof CaseDetailSchema>;
+
+export const CompileCaseResultSchema = z.object({
+  case: CaseDetailSchema,
+  generatorConfigured: z.boolean(),
+  elapsedMs: z.number(),
+  sourceSteps: z.array(CompileFormStepSchema.extend({ key: z.string() })),
+  candidateSteps: z.array(CompileCandidateStepSchema),
+  executionSteps: z.array(CompileFormStepSchema.extend({ key: z.string() })),
+  executionStepCountMismatch: z.boolean(),
+  hint: z.string(),
+});
+export type CompileCaseResult = z.infer<typeof CompileCaseResultSchema>;
 

@@ -22,6 +22,7 @@ import {
   isMidsceneConfigured,
   launchChromeWithCdp,
   parseUiExecPolicy,
+  probeMidsceneEndpoint,
   resolveMidsceneConfig,
   STAGE_DEFAULT,
 } from "@baa/drivers";
@@ -120,11 +121,62 @@ export async function createDaemonContext(
 
   await seedDefaults(repos);
 
-  const resolveLlm = async () => {
+  const resolveMidscene = async (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    family?: string;
+  }) => {
+    const cfg = resolveMidsceneConfig({
+      baseUrl:
+        overlay?.baseUrl?.trim() ||
+        (await repos.settings.get("midscene_base_url")),
+      apiKey:
+        overlay?.apiKey?.trim() ||
+        (await repos.settings.get("midscene_api_key")),
+      model:
+        overlay?.model?.trim() ||
+        (await repos.settings.get("midscene_model")),
+      family:
+        overlay?.family?.trim() ||
+        (await repos.settings.get("midscene_model_family")),
+    });
+    if (!cfg) {
+      return {
+        configured: false as const,
+        model: null,
+        family: null,
+        source: null,
+        complete: async () => {
+          throw new Error("未配置 Midscene");
+        },
+      };
+    }
+    return {
+      configured: true as const,
+      model: cfg.model,
+      family: cfg.family || null,
+      source: cfg.source,
+      complete: (opts?: { signal?: AbortSignal }) =>
+        probeMidsceneEndpoint(cfg, opts),
+    };
+  };
+
+  const resolveLlm = async (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+  }) => {
     const cfg = resolveGeneratorConfig({
-      baseUrl: await repos.settings.get("generator_base_url"),
-      apiKey: await repos.settings.get("generator_api_key"),
-      model: await repos.settings.get("generator_model"),
+      baseUrl:
+        overlay?.baseUrl?.trim() ||
+        (await repos.settings.get("generator_base_url")),
+      apiKey:
+        overlay?.apiKey?.trim() ||
+        (await repos.settings.get("generator_api_key")),
+      model:
+        overlay?.model?.trim() ||
+        (await repos.settings.get("generator_model")),
     });
     return createOpenAICompatibleClient(cfg);
   };
@@ -203,6 +255,7 @@ export async function createDaemonContext(
     worker,
     runControl,
     resolveLlm,
+    resolveMidscene,
     resolveUi,
     resolveJira,
     resolveJiraConfig: resolveJiraConfigFn,

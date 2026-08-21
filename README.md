@@ -10,6 +10,7 @@ Local-first **业务验收 Agent** monorepo：人登录 + CDP 附着 + Midscene 
 - [docs/LAYOUT.md](./docs/LAYOUT.md) — Monorepo 与模块边界  
 - [docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md](./docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md) — 工作台 + Midscene 方案与 **DoD（Phase 1–5 已完成）**  
 - [docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md](./docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md) — Playwright-first：PR1–PR5 已落地，**先读文首「落地状态与下一轮交接」**  
+- [docs/CASE-STEP-COMPILE.design.md](./docs/CASE-STEP-COMPILE.design.md) — 编写期编译（目录句 / 规则 / 门禁 / 来源正文）  
 - [PRODUCT.md](./PRODUCT.md) — 产品人格与 UX 基调  
 
 ## 结构
@@ -24,6 +25,9 @@ packages/
 db/migrations/
   001_initial.sql
   002_case_meta.sql
+  003_cases_source_ref_unique.sql
+  004_cases_compile_source.sql
+  005_cases_source_plain_text.sql
 ```
 
 ## 要求
@@ -98,8 +102,8 @@ BAA_GENERATOR_API_KEY=sk-...
 BAA_GENERATOR_MODEL=gpt-4o-mini
 ```
 
-操作台「用例 → 粘贴大白话 / AI 生成 → 模态编辑保存」。  
-未配置时 API **回退规则解析**（warnings 中说明）。
+操作台「用例 → 导入 → AI 转为规范句 → 核对绿/灰后保存」。  
+未配置时 API **回退规则解析（只拆步，不转规范句）**（warnings 中说明）。
 
 ```bash
 curl -s -X POST http://127.0.0.1:7777/api/cases/generate \

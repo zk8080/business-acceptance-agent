@@ -4,18 +4,18 @@
 |----|------|
 | **文档** | Playwright-first inside MidsceneUiDriver |
 | **作者** | BAA / Grok |
-| **日期** | 2026-08-19（交接更新 2026-08-21） |
+| **日期** | 2026-08-19（交接更新 2026-08-24） |
 | **状态** | PR1–PR5 + PR2.1 已落地；编写/搜索/列表筛选补丁在 `feat/authoring-compile-preview`。默认 `playwright_first` |
 | **关联** | `docs/SPEC.md` · `docs/DATA.md` · `docs/LAYOUT.md` · `docs/WORKBENCH-MIDSCENE-CHANGEPLAN.md` |
 | **仓** | `Documents/learn/business-acceptance-agent` |
 
 ---
 
-## 落地状态与下一轮交接（2026-08-21）
+## 落地状态与下一轮交接（2026-08-24）
 
 新开会话请先读仓库根目录 `AGENTS.md`（常驻红线），再读本节（分支 / 待办 / 本机用例），然后按需翻后面的原文契约。编写期编译细节见 `docs/CASE-STEP-COMPILE.design.md`。
 
-**编写管线（`feat/authoring-compile-preview`）：** 规范句目录 `packages/schema/src/canonical-catalog.ts`；粘贴主路径是「AI 转为规范句」→ 目录句 → `parse*`。规则解析只拆步。编译规则段不再猜口语下拉/日期。普通输入：`将「名称」输入为「文案」` / `将「描述」清空`（「填」只跟日期）。列表搜索拆两步：`将「搜索框」输入为「文案」` 只填；`点击「搜索图标」` 点 Input.Search 按钮/图标（不是按字面找「搜索图标」；无按钮才回车；**不要把回车焊进输入为**）。搜索结果：`列表「名称」均含「关键字」`；清空后再搜：`列表「名称」不只含「关键字」`；可加 `分页在第 1 页`。必填/选填星号：目录句 `「名称」、「导出类型」必填；「描述」选填`（可前缀 `「新增」弹窗：`），一步列完，不拆。口语「弹出…字段为」只轻量收成目录句。保存成功：`弹窗关闭，提示「新增成功」` 等遮罩卸掉；表格 `列表第一行「任务列表」为 0` 按表头读第一行。卡片绿/灰看操作+期望两边；一边 PW 一边 VL 标「操作 Playwright · 期望视觉」，不要当成点击也走了视觉。粘贴原文在 `source_plain_text`（`005`），否则无法再点「AI 转为规范句」。**仍未做：** TimePicker / 日期时间 / 周月。
+**编写管线（`feat/authoring-compile-preview`）：** 规范句目录 `packages/schema/src/canonical-catalog.ts`；粘贴主路径是「AI 转为规范句」→ 目录句 → `parse*`。规则解析只拆步。编译规则段不再猜口语下拉/日期。普通输入：`将「名称」输入为「文案」` / `将「描述」清空`（「填」只跟日期）。列表搜索拆两步：`将「搜索框」输入为「文案」` 只填；`点击「搜索图标」` 点 Input.Search 按钮/图标（不是按字面找「搜索图标」；无按钮才回车；**不要把回车焊进输入为**）。搜索结果：`列表「名称」均含「关键字」`；清空后再搜：`列表「名称」不只含「关键字」`；可加 `分页在第 1 页`。表头漏斗：`点击「导出类型」列筛选`（按列头找漏斗，不是 `点击「漏斗图标」`，也不是表单 `选择为`）。列多选为或：`列表「导出类型」均为「周度存档」或「月度存档」`（精确匹配，不要对漏斗颜色）。列值行操作：`点击「名称」为「自动化测试-周度」的「删除」`（唯一行；无文本图标认 Tooltip / aria-label / title；不要写 `点击「删除」` 或 `点击列表第一行「删除」`）。列值单元格：`「名称」为「自动化测试-月度」的「任务列表」加 1`（点该行时记下数字；不要写成表单 `「名称」为「…」`）。必填/选填星号：目录句 `「名称」、「导出类型」必填；「描述」选填`（可前缀 `「新增」弹窗：`），一步列完，不拆。口语「弹出…字段为」只轻量收成目录句。保存成功：`弹窗关闭，提示「新增成功」` 等遮罩卸掉；表格 `列表第一行「任务列表」为 0` 按表头读第一行。卡片绿/灰看操作+期望两边；一边 PW 一边 VL 标「操作 Playwright · 期望视觉」，不要当成点击也走了视觉。粘贴原文在 `source_plain_text`（`005`），否则无法再点「AI 转为规范句」。日期时间：`将「开始时间」填 YYYY-MM-DD HH:mm:ss`。**仍未做：** 仅时分的 TimePicker / 周月。
 
 ### 代码在哪
 
@@ -51,12 +51,17 @@
 | `assertDom.fields`：`name` / `value` / `disabled` / `readonly` / `error`，失败不回退 VL | `dom-assert.ts`；精确 label 找 **form-item 根**。`error: true` **只认 class**：`*-form-item-has-error` / `*-form-item-explain-error`，不比对「必填」文案；折行外也能判 |
 | 精确下拉：`类型选择为「…」`、`操作「项目」选择框：选择试验编号 219606`、`将「化合物」选择为「A1」和「A10」` | `parseDropdownAct` + `tryDropdownSelect(options[])`。先把已开着的 `*-select-dropdown` 设 `pointer-events:none`，再 Playwright `click({ force: true })` 目标 `*-select-selector`（antd 认 mousedown）。不要 `HTMLElement.click()`；不要**不静音**就坐标 click（会点穿仍开着的「类型」列表）。开一次、先点唯一项；**点不到且面板已开** 再往 search `fill`。已选跳过（「219606」=「219606 项目A」）；点完若下拉还开着则再点选择器收起，**不用 Esc**。找不到/重名抛错，不回退 `aiAct`。**「第一个可见 / 任意一个 / 至少两个（不写名）」仍 VL** |
 | Checkbox 组：`勾选「邮件」` / `在「汇总文件要求」中勾选「邮件」和「递交信」` | `parseCheckboxAct` + `tryCheckboxCheck`。先找 **`label.susar-checkbox-wrapper`**（其次 `ant-` / `label[class$=-checkbox-wrapper]`），不要用宽泛的 `[class*='-checkbox-wrapper']`。多项必须写出每个选项名 |
-| 日期：单日 `将「报告日期」填 2026-07-01`（也认 `填写` / `选择` / `改为`）；区间 `将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10` | `parseDateAct` + `tryDateFill` / `tryDateRangeFill`。**readonly** `susar-picker`（1 个 input）或 `susar-picker-range`（开始/结束 2 个）。点日历 **`*-picker-cell-in-view[title=YYYY-MM-DD]`**，按面板内可见格子翻月/年。单日句遇到 Range（2 input）当 miss，不猜开始。`选择为` 仍是下拉。找不到或重名抛错，不回退 `aiAct`。不用 Esc/Enter。**未做：** TimePicker / 日期时间 / 周月选择器 |
+| 日期：单日 `将「报告日期」填 2026-07-01`（也认 `填写` / `选择` / `改为`）；日期时间 `将「开始时间」填 2026-08-24 10:00:00`（`HH:mm` 补秒 `00`）；区间 `将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10` | `parseDateAct` + `tryDateFill` / `tryDateRangeFill`。**readonly** `susar-picker`（1 个 input）或 `susar-picker-range`（开始/结束 2 个）。点日历 **`*-picker-cell-in-view[title=YYYY-MM-DD]`**，有时刻再点 `*-picker-time-panel-column` 时分秒（列容器 `scrollTop`，不 `scrollIntoViewIfNeeded`），再点面板 `*-picker-ok` / 「确定」，**不用 Esc/Enter**（会关 Modal 或误保存）。单日句遇到 Range（2 input）当 miss，不猜开始。带时刻的句遇到没有时间列的日历当 miss。`选择为` 仍是下拉。找不到或重名抛错，不回退 `aiAct`。**未做：** 仅时分的 TimePicker / 周月选择器 |
 | 普通输入 / 清空 / 搜索框 | `parseInputAct` + `tryTextInputFill`。`将「名称」输入为「文案」` 走 form-item；`将「搜索框」输入为「文案」` 走列表顶栏 Input.Search / placeholder「请输入…」，**只填不提交**。提交是目录句 `点击「搜索图标」`：点 `*-input-search-button` 或 suffix 放大镜，没有按钮才在搜索框回车。图标按钮没有「搜索图标」四个字，不按字面找。找不到或重名抛错，不回退 VL |
 | 必填/选填星号 | `parseRequiredMarkAsserts` + `assertDom.fields.required`。目录句 `「新增」弹窗：「名称」、「导出类型」、「化合物」必填；「描述」选填`（一步，不拆）。**必填=label `*-form-item-required`**，不是校验失败红框。口语 `弹出「新增」弹窗，字段为：名称（必填）…` 只经 `rewriteOralFieldMarks` 收成目录句（保存/编译/存量执行），不进目录。找不到或星号不符抛错，不回退 `aiAssert`。卡片同时有操作和期望时两边都能走 DOM 才标绿 |
 | 弹窗关闭 / 成功提示 | `parseDismissResultAssert` + `waitModalClosed` / `waitToastVisible`。目录句 `弹窗关闭，提示「新增成功」` |
 | 列表第一行 | 关键词是「列表第一行」：先等弹窗/遮罩卸掉，再按表头读第一行单元格。目录句 `列表第一行「任务列表」为 0`。句中若带「新增成功」只当 toast，不当路由。没有「列」为「值」时等关弹窗后再视觉看第一行 |
 | 列表筛选 / 恢复 | `列表「名称」均含「关键字」` / `列表「名称」不只含「关键字」` / `分页在第 1 页`。按表头读可见行，不看截图。不要写「恢复全量列表」「该关键字」。口语只在编译时用上一步搜索框输入收成目录句，不发明共 N 条 |
+| 表头漏斗 | `parseColumnFilterAct` + `tryColumnFilterClick`。目录句 `点击「导出类型」列筛选`：唯一列头 `*-table-filter-trigger`。**已开=面板里看得见勾选/确定**，不是漏斗变蓝或 trigger 残留 `dropdown-open`。确定/重置后等面板卸掉再点下一次。找不到/重名抛错，不回退 VL。不要写 `点击「漏斗图标」`，不要收成 `将「导出类型」选择为` |
+| 筛选项搜索 | `将「筛选项搜索」输入为「A10」`（也认 `在「在筛选项中搜索」输入「A10」` / `将「在筛选项中搜索」清空`）。填已打开漏斗面板里的搜索框，只填不回车。不要用列表 `将「搜索框」输入为` |
+| 列值属于集合 | `列表「导出类型」均为「周度存档」或「月度存档」`：可见行精确等于集合中某一项。`均含` 仍是单针子串。空表当 miss |
+| 列值行操作 | `parseRowActionClick` + `tryRowActionClick`。目录句 `点击「名称」为「自动化测试-周度」的「删除」`：唯一表头列 + 单元格精确等于值的唯一行，再点该行「操作」（无「操作」列则在该行找）。无文本图标认 Tooltip / aria-label / title。antd 固定列会克隆行：按 `data-row-key`（否则同一 y）合并，优先点 `*-table-cell-fix-right`。找不到或重名抛错，不回退 VL。不要写 `点击「删除」` 或 `点击列表第一行「删除」` |
+| 列值单元格 | `parseRowCellAssert` + `assertKeyedRowCell`。目录句 `「名称」为「自动化测试-月度」的「任务列表」加 1`（点该行操作时记下数字，再比当前值）；绝对值 `…的「任务列表」为 1`。口语 `…的任务列表数字加1` 执行认。先等弹窗关。找不到/重名抛错，不回退 VL。不要写成表单 `「名称」为「…」`（会去找 form-item） |
 
 ### 本机用例（SQLite）
 
@@ -69,6 +74,7 @@
 | `sheng-cheng-ren-wu-an-hua-he-wu` | 生成任务 · 按化合物生成中心任务 | 化合物 `A1`+`A10` / 项目 `212358` / 中心 `258083` → 保存消失 |
 | `sheng-cheng-ren-wu-dan-chuang-gun-dong-dao-ke-jian` | 生成任务弹窗滚动直到底部字段可见 | 短滚动门禁 |
 | `export-management-search` | 导出管理搜索 | 搜索框只填 + `点击「搜索图标」`；筛选 `列表「名称」均含`；清空后再搜 `不只含` |
+| `export-type-filter` | 导出管理-导出类型漏斗筛选 | `点击「导出类型」列筛选` + 勾选/确定/重置；单选 `均含`；多选或 `均为「周度存档」或「月度存档」`；重置后 `不只含`。前置：列表已有两种导出类型 |
 
 导出副本在 `data/cases/*.yaml`（进 git；**SQLite 仍是运行真相**）。空保存不比对「必填」文案。已删仍有效：日期先后、去空格、反复切类型（那些还是视觉/用例噪音）。
 - 已改精确 PW：化合物 `A1`/`A10`；项目 `219606` / `212358`；中心 `271183` / `258083`；角色 `主要研究者`；区间日期 `2026-07-01`～`2026-07-10`。
@@ -95,6 +101,9 @@
 - `点击「搜索图标」` 报找不到按钮：精确单击按**按钮上的字**找，放大镜没有「搜索图标」四个字。已改：点 `*-input-search-button` 或外壳里的 `icon-search` / `aria-label=search`；没有按钮才回车。**不要**把回车焊进「输入为」（句子只说填）。
 - 编写页灰、运行记录 PW：YAML 相邻 `act` + `assert` 在表单合成一张卡；期望「列表只剩…」仍是口语时整张标视觉。已改：两边不全绿时标「操作 Playwright · 期望视觉」。
 - `恢复全量列表` 视觉失败（run `01M0HPE9KFE0JF6VSFAW7ZNJYX`）：截图已是空搜索框 + 共 8 条，模型按字面找「恢复全量列表」四字，还把 8 行说成 1 条。已改目录句 `列表「名称」均含 / 不只含` + `分页在第 1 页`，按表头读单元格，不看截图。口语「该关键字 / 恢复全量列表」只在编译时用上一步搜索框输入收成目录句，不发明共 N 条。
+- `勾选「月度存档」` 找不到（run `01M0RRD5RDWHF900TJ269S1J2E`）：第一次漏斗筛完漏斗变蓝，面板已关，第二次 `点击「导出类型」列筛选` 把 trigger 的 open/aria-expanded 残留当成已打开就跳过。截图是关着的面板。已改：只有面板里真有勾选/确定才算开着；点确定/重置后等面板卸掉；关着再点一次。
+- `点击「名称」为「自动化测试-周度」的「新增导出任务」` 报多行（run `01M0SBQ7RBTVRSA3CF7G49RRK8`）：截图里名称唯一，「操作」是右侧固定列。antd 把同一行克隆进主表 + `*-cell-fix-right`，旧逻辑把两个 table-container 当成两行。已改：按 `data-row-key`（没有则同一 y）合并克隆，优先点固定列上的按钮。真·两行同名仍抛错。
+- 同上句随后报该行多个「新增导出任务」（run `01M0SD7Z1KD7R6CJB83WKVZ2P9`，1.6s）：操作列是编辑 / + / 删除三个无文本图标，认 Tooltip。hover 到 + 后「新增导出任务」还没卸，下一个图标也被算成命中。已改：只认当前图标的 `aria-describedby` 或对准该图标的 Tooltip，不把残留气泡算成第二个。
 
 ### 本轮已做：下拉多选走 Playwright（精确名）；没有做「第一个可见」（2026-08-18）
 
@@ -137,9 +146,9 @@
 文档：docs/PLAYWRIGHT-FIRST-UIDRIVER.design.md（先读本节）
 前缀：susar- 不是 ant-
 开关：STAGE_DEFAULT=playwright_first（不 seed；锁回旧路径选 midscene_only）
-已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；选中卡下方插步；运行暂停/中止；PR2.1 默认；AGENTS.md 入库；必填红框只认错误 class；生成任务拆成必填/按项目/按化合物；普通输入「输入为 / 清空」（「填」只跟日期）；搜索框只填 + 点击「搜索图标」；列表均含/不只含/分页；「字段」必填/选填星号（一步目录句）+ 卡片操作/期望同时绿才标 PW；混合卡标「操作 Playwright · 期望视觉」
-待做：开 PR / 补进文档栈。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务。TimePicker / 日期时间 / 周月仍未做。
-入口：dropdown-act.ts + date-act.ts + input-act.ts + list-assert.ts + tryDropdownSelect / tryDateFill / tryDateRangeFill / tryTextInputFill / tryQuotedClick / assertListFilter；必填红框 `fields.error: true`（只认 class）
+已做：精确单选/多选 PW；静音残留下拉再打开；点不到且面板已开再 fill；不 Esc；勾选；RangePicker 本机 + DatePicker fixture；日期时间 `将「开始时间」填 YYYY-MM-DD HH:mm:ss`；选中卡下方插步；运行暂停/中止；PR2.1 默认；AGENTS.md 入库；必填红框只认错误 class；生成任务拆成必填/按项目/按化合物；普通输入「输入为 / 清空」（「填」只跟日期/日期时间）；搜索框只填 + 点击「搜索图标」；列表均含/不只含/分页；表头漏斗 `点击「列」列筛选` + 列值 `均为「A」或「B」`；列值行操作 `点击「名称」为「…」的「删除」`；列值单元格 `「名称」为「…」的「任务列表」加 1`（点该行时记下数字）；保存时 `等待 2 秒`+期望仍配回一张卡；「字段」必填/选填星号（一步目录句）+ 卡片操作/期望同时绿才标 PW；混合卡标「操作 Playwright · 期望视觉」
+待做：开 PR / 补进文档栈。单日 DatePicker 本机用例：有真实字段再说，别塞进生成任务。仅时分的 TimePicker / 周月仍未做。点筛选面板外空白 / 漏斗激活色 / 点击列表第一行「删除」 不做。
+入口：dropdown-act.ts + date-act.ts + input-act.ts + column-filter-act.ts + row-action-act.ts + list-assert.ts + tryDropdownSelect / tryDateFill / tryDateRangeFill / tryTextInputFill / tryColumnFilterClick / tryRowActionClick / tryQuotedClick / assertListFilter；必填红框 `fields.error: true`（只认 class）
 ```
 
 ---

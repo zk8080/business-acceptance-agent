@@ -29,6 +29,20 @@ export function isSearchInputField(field: string): boolean {
 }
 
 /**
+ * Table-filter dropdown search (placeholder 在筛选项中搜索).
+ * Not the list-top Input.Search 「搜索框」.
+ */
+export function isFilterSearchField(field: string): boolean {
+  return /^(在)?筛选项(中)?搜索$/.test(field.replace(/\s+/g, ""));
+}
+
+const FILTER_SEARCH_QUOTED = new RegExp(
+  `^(?:在)?\\s*[「"'【\\[]((?:在)?筛选项(?:中)?搜索)[」"'】\\]]\\s*(?:中)?(?:输入为|输入|填入)\\s*[「"'【\\[]([^」"'】\\]]{0,80})[」"'】\\]]\\s*$`,
+);
+const FILTER_SEARCH_BARE =
+  /^(?:在)?筛选项(?:中)?搜索\s*[「"'【\[]([^」"'】\]]{0,80})[」"'】\]]\s*$/;
+
+/**
  * 点击「搜索图标」 is the Input.Search submit control, not a button
  * whose accessible name is those four characters.
  */
@@ -44,6 +58,17 @@ export function isSearchSubmitRef(ref: string): boolean {
 export function parseInputAct(text: string): InputAct | null {
   const t = text.trim();
   if (!t || VETO.test(t)) return null;
+  const quotedFilter = t.match(FILTER_SEARCH_QUOTED);
+  if (quotedFilter?.[1] && quotedFilter[2] !== undefined) {
+    const field = normalizeLabelText(quotedFilter[1]);
+    if (field && isFilterSearchField(field)) {
+      return { field, text: quotedFilter[2] };
+    }
+  }
+  const bareFilter = t.match(FILTER_SEARCH_BARE);
+  if (bareFilter && bareFilter[1] !== undefined) {
+    return { field: "筛选项搜索", text: bareFilter[1] };
+  }
   const clear = t.match(CLEAR);
   if (clear?.[1]) {
     const field = normalizeLabelText(clear[1]);
@@ -54,4 +79,14 @@ export function parseInputAct(text: string): InputAct | null {
   const field = normalizeLabelText(fill[1]);
   if (!field) return null;
   return { field, text: fill[2] };
+}
+
+/** Authoring: 在「在筛选项中搜索」输入「A10」 → 将「筛选项搜索」输入为「A10」 */
+export function rewriteOralFilterSearch(action: string): string | null {
+  const parsed = parseInputAct(action);
+  if (!parsed || !isFilterSearchField(parsed.field)) return null;
+  const next = parsed.text
+    ? `将「筛选项搜索」输入为「${parsed.text}」`
+    : `将「筛选项搜索」清空`;
+  return next === action.trim() ? null : next;
 }

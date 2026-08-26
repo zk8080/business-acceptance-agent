@@ -16,7 +16,6 @@ import {
   caseYamlToYamlString,
   deriveCompileStatus,
   parseCaseYaml,
-  promoteCaseYamlSteps,
   type AcceptCompileRequest,
   type CaseDetail,
   type CaseFormModel,
@@ -419,8 +418,8 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!parsed.ok) {
         throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed.error, 400);
       }
-      const promoted = promoteCaseYamlSteps(parsed.data);
-      const yamlBody = caseYamlToYamlString(promoted);
+      // 保存不轻量改写步骤（不 promote 引号点击 / 字段断言）。
+      const yamlBody = caseYamlToYamlString(parsed.data);
       const existing = await ctx.cases.getBySlug(parsed.data.id);
       if (existing) {
         throw new DomainError(
@@ -462,8 +461,8 @@ export function createAppServices(ctx: AppContext): AppServices {
       if (!parsed.ok) {
         throw new DomainError(ErrorCode.VALIDATION_FAILED, parsed.error, 400);
       }
-      const promoted = promoteCaseYamlSteps(parsed.data);
-      const yamlBody = caseYamlToYamlString(promoted);
+      // 保存不轻量改写步骤（不 promote 引号点击 / 字段断言）。
+      const yamlBody = caseYamlToYamlString(parsed.data);
       if (parsed.data.id !== current.slug) {
         const clash = await ctx.cases.getBySlug(parsed.data.id);
         if (clash && clash.id !== id) {

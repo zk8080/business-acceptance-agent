@@ -344,6 +344,51 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     });
   });
 
+  it("caseYamlToForm pairs act + assertDom onto one 操作+期望 card", () => {
+    const form = caseYamlToForm({
+      id: "t",
+      name: "t",
+      preconditions: ["session.ready"],
+      steps: [
+        { act: "点击「保存」" },
+        {
+          assertDom: {
+            scope: "弹窗",
+            fields: [{ name: "名称", value: "自动化测试-周度" }],
+          },
+        },
+      ],
+    });
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]?.action).toBe("点击「保存」");
+    expect(form.steps[0]?.expected).toBe("「名称」为「自动化测试-周度」");
+  });
+
+  it("save/load keeps 点击保存 + 名称期望 on one card", () => {
+    const yaml = formToCaseYaml(
+      emptyCaseForm({
+        name: "t",
+        slug: "t-save-expect",
+        steps: [
+          {
+            key: "a",
+            kind: "step",
+            action: "点击「保存」",
+            expected: "「名称」为「自动化测试-周度」",
+          },
+        ],
+      }),
+    );
+    expect(yaml.steps).toEqual([
+      { act: "点击「保存」" },
+      { assert: "「名称」为「自动化测试-周度」" },
+    ]);
+    const form = caseYamlToForm(yaml);
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]?.action).toBe("点击「保存」");
+    expect(form.steps[0]?.expected).toBe("「名称」为「自动化测试-周度」");
+  });
+
   it("caseYamlToForm shows 大白话 not DOM断言 scope=", () => {
     const form = caseYamlToForm({
       id: "t",
@@ -406,7 +451,7 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     });
   });
 
-  it("form save splits click + dialog inventory into act + assertDom", () => {
+  it("form save keeps 操作+期望 as act + assert (no save-time promote)", () => {
     const yaml = formToCaseYaml(
       emptyCaseForm({
         name: "t",
@@ -425,14 +470,8 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     expect(yaml.steps).toEqual([
       { act: "点击「新增」" },
       {
-        assertDom: {
-          scope: "新增",
-          mustShow: ["名称", "描述"],
-          fields: [
-            { name: "名称", required: true },
-            { name: "描述", required: false },
-          ],
-        },
+        assert:
+          "弹出「新增」弹窗，字段为：名称（必填）、描述（选填）",
       },
     ]);
   });
@@ -499,7 +538,7 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
     });
   });
 
-  it("form save compiles 只读 expected", () => {
+  it("form save keeps 只读 expected as assert (no save-time promote)", () => {
     const yaml = formToCaseYaml(
       emptyCaseForm({
         name: "t",
@@ -521,11 +560,10 @@ describe("promoteCaseYamlSteps + formToCaseYaml", () => {
         ],
       }),
     );
-    const dom = yaml.steps.find((s) => "assertDom" in s);
-    expect(dom).toBeTruthy();
-    if (dom && "assertDom" in dom) {
-      expect(dom.assertDom.fields?.[0]?.value).toBe("汇总分发");
-    }
+    expect(yaml.steps.some((s) => "assertDom" in s)).toBe(false);
+    expect(yaml.steps.some((s) => "assert" in s && s.assert.includes("汇总分发"))).toBe(
+      true,
+    );
   });
 });
 
@@ -612,6 +650,28 @@ describe("previewFormStep", () => {
     expect(previewFormStep(step, { policy: "midscene_only" }).backend).toBe(
       "midscene",
     );
+  });
+
+  it("marks 等待 2 秒 as PW", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "等待 2 秒",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+  });
+
+  it("marks DateTime fill as PW when policy is on", () => {
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「开始时间」填 2026-08-24 10:00:00",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
   });
 
   it("marks 勾选「邮件」 as PW when policy is on", () => {
@@ -717,6 +777,54 @@ describe("previewFormStep", () => {
         expected: "",
       }).backend,
     ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「导出类型」列筛选",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "再次点击「化合物」列筛选",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「名称」为「自动化测试-周度」的「删除」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击列表第一行「删除」",
+        expected: "",
+      }).backend,
+    ).toBe("midscene");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "在「在筛选项中搜索」输入「A10」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "将「筛选项搜索」输入为「A10」",
+        expected: "",
+      }).backend,
+    ).toBe("playwright");
   });
 
   it("marks 「字段」必填/选填 as PW, including click + inventory", () => {
@@ -775,6 +883,31 @@ describe("previewFormStep", () => {
         expected: "列表第一行「任务列表」为 0",
       }).backend,
     ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "",
+        expected: "「名称」为「自动化测试-月度」的「任务列表」加 1",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "等待 2 秒",
+        expected: "「名称」为「自动化测试-月度」的任务列表数字加1",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「保存」",
+        expected:
+          "弹窗关闭，提示「保存成功」，「名称」为「自动化测试-月度」的任务列表数字加1",
+      }).backend,
+    ).toBe("playwright");
   });
 
   it("does not paint a click green when the expected is still VL", () => {
@@ -817,6 +950,14 @@ describe("previewFormStep", () => {
         kind: "step",
         action: "点击「搜索图标」",
         expected: "列表「名称」不只含「自动化测试-周度」",
+      }).backend,
+    ).toBe("playwright");
+    expect(
+      previewFormStep({
+        key: "s",
+        kind: "step",
+        action: "点击「导出类型」列筛选",
+        expected: "列表「导出类型」均为「周度存档」或「月度存档」",
       }).backend,
     ).toBe("playwright");
   });

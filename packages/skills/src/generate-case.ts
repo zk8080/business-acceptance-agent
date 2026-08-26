@@ -273,7 +273,7 @@ function warnNonCanonical(form: CaseFormModel, warnings: string[]): void {
   const grey = form.steps.filter((s) => !compileGate(s).ok).length;
   if (grey > 0) {
     warnings.push(
-      `${grey} 步未进规范句，预览为将走视觉模型。带时刻的日期时间现网未支持，禁止收成单日句。`,
+      `${grey} 步未进规范句，预览为将走视觉模型。日期时间写成「将「开始时间」填 YYYY-MM-DD HH:mm:ss」；仅时分的 TimePicker / 周月禁止收成单日句。`,
     );
   }
 }

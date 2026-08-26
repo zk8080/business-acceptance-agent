@@ -115,9 +115,48 @@ describe("formToCaseYaml", () => {
       ],
     });
     expect(yaml.steps).toEqual([
-      { act: "点击「提交」" },
+      { act: "点击提交" },
       { assert: "提示成功" },
     ]);
+  });
+
+  it("saves 等待 2 秒 as wait.ms and loads it back", () => {
+    const yaml = formToCaseYaml({
+      name: "t",
+      slug: "t-wait",
+      preconditions: ["session.ready"],
+      steps: [{ key: "1", kind: "step", action: "等待 2 秒", expected: "" }],
+    });
+    expect(yaml.steps).toEqual([{ wait: { ms: 2000 } }]);
+    const form = caseYamlToForm(yaml);
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]?.action).toBe("等待 2 秒");
+  });
+
+  it("keeps 等待 2 秒 + expected on one card after save/load", () => {
+    const yaml = formToCaseYaml({
+      name: "t",
+      slug: "t-wait-expect",
+      preconditions: ["session.ready"],
+      steps: [
+        {
+          key: "1",
+          kind: "step",
+          action: "等待 2 秒",
+          expected: "「名称」为「自动化测试-月度」的「任务列表」加 1",
+        },
+      ],
+    });
+    expect(yaml.steps).toEqual([
+      { wait: { ms: 2000 } },
+      { assert: "「名称」为「自动化测试-月度」的「任务列表」加 1" },
+    ]);
+    const form = caseYamlToForm(yaml);
+    expect(form.steps).toHaveLength(1);
+    expect(form.steps[0]?.action).toBe("等待 2 秒");
+    expect(form.steps[0]?.expected).toBe(
+      "「名称」为「自动化测试-月度」的「任务列表」加 1",
+    );
   });
 });
 

@@ -1,7 +1,11 @@
 import { parseCheckboxAct } from "./checkbox-act.js";
+import { rewriteOralColumnFilter } from "./column-filter-act.js";
 import { parseDateAct } from "./date-act.js";
+import { rewriteOralFilterSearch } from "./input-act.js";
+import { rewriteOralRowAction } from "./row-action-act.js";
 import { promoteQuotedClicks, rewriteOralFieldMarks } from "./field-state.js";
 import { rewriteOralListFilter } from "./list-assert.js";
+import { rewriteOralRowCellAssert } from "./row-cell-assert.js";
 import { compileGate } from "./compile-gate.js";
 import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
 
@@ -70,6 +74,23 @@ function rewriteSegment(
   prevActions: string[] = [],
 ): { step: CaseFormStep; ruleApplied?: string } {
   const current = lightweightPromote(step);
+  const action = (current.action ?? "").trim();
+  const col = rewriteOralColumnFilter(action);
+  const applied: string[] = [];
+  if (col && col !== action) {
+    current.action = col;
+    applied.push("column-filter");
+  }
+  const rowAct = rewriteOralRowAction(current.action ?? "");
+  if (rowAct && rowAct !== (current.action ?? "").trim()) {
+    current.action = rowAct;
+    applied.push("row-action");
+  }
+  const filterSearch = rewriteOralFilterSearch(current.action ?? "");
+  if (filterSearch && filterSearch !== (current.action ?? "").trim()) {
+    current.action = filterSearch;
+    applied.push("filter-search");
+  }
   const expected = (current.expected ?? "").trim();
   const list = rewriteOralListFilter(expected, [
     ...prevActions,
@@ -77,9 +98,17 @@ function rewriteSegment(
   ]);
   if (list && list !== expected) {
     current.expected = list;
-    return { step: current, ruleApplied: "list-filter" };
+    applied.push("list-filter");
   }
-  return { step: current };
+  const rowCell = rewriteOralRowCellAssert(current.expected ?? "");
+  if (rowCell && rowCell !== (current.expected ?? "").trim()) {
+    current.expected = rowCell;
+    applied.push("row-cell");
+  }
+  return {
+    step: current,
+    ...(applied.length ? { ruleApplied: applied.join(";") } : {}),
+  };
 }
 
 export function compileByRules(form: CaseFormModel): {

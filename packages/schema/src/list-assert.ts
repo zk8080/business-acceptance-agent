@@ -10,10 +10,14 @@ function normalizeLabelText(text: string): string {
 
 const VETO = /任意一个|第一个可见|至少/;
 
+const QUOTE = /[「"'【\[]([^」"'】\]]{1,80})[」"'】\]]/g;
+
 const ALL =
   /^列表\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*均含\s*[「"'【\[]([^」"'】\]]{1,80})[」"'】\]]\s*$/;
 const NOT_ALL =
   /^列表\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*不只含\s*[「"'【\[]([^」"'】\]]{1,80})[」"'】\]]\s*$/;
+const IN_SET =
+  /^列表\s*[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]\s*均为\s*(.+)$/;
 const PAGE = /^分页(?:在)?第\s*(\d+)\s*页\s*$/;
 
 export interface ListColumnContains {
@@ -22,8 +26,14 @@ export interface ListColumnContains {
   mode: "all" | "not_all";
 }
 
+export interface ListColumnInSet {
+  column: string;
+  values: string[];
+}
+
 export interface ListFilterAssert {
   contains?: ListColumnContains;
+  inSet?: ListColumnInSet;
   page?: number;
 }
 
@@ -52,6 +62,48 @@ function parsePageClause(clause: string): number | null {
   return Number.isInteger(page) && page > 0 ? page : null;
 }
 
+function uniqueValues(raw: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const v = item.trim();
+    if (!v || seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
+/**
+ * Catalog: 列表「导出类型」均为「周度存档」或「月度存档」
+ * At least two quoted values; joiners are 或 / 、 / ，. Exact cell match.
+ */
+function parseInSetClause(clause: string): ListColumnInSet | null {
+  const m = clause.match(IN_SET);
+  if (!m?.[1] || m[2] == null) return null;
+  const column = normalizeLabelText(m[1]);
+  const tail = m[2].trim();
+  if (!column || !tail) return null;
+  const quoted = [...tail.matchAll(QUOTE)]
+    .map((q) => (q[1] ?? "").trim())
+    .filter(Boolean);
+  const values = uniqueValues(quoted);
+  if (values.length < 2) return null;
+  const rest = tail
+    .replace(/[「"'【\[]([^」"'】\]]{1,80})[」"'】\]]/g, "")
+    .replace(/[或、，,\s]+/g, "");
+  if (rest) return null;
+  return { column, values };
+}
+
+function isCatalogListClause(clause: string): boolean {
+  return (
+    Boolean(parseContainsClause(clause)) ||
+    Boolean(parseInSetClause(clause)) ||
+    parsePageClause(clause) != null
+  );
+}
+
 function splitCatalogClauses(text: string): string[] {
   const bySemi = text
     .split(/[；;]/)
@@ -63,10 +115,7 @@ function splitCatalogClauses(text: string): string[] {
       .split(/[，,]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (
-      byComma.length > 1 &&
-      byComma.every((c) => parseContainsClause(c) || parsePageClause(c) != null)
-    ) {
+    if (byComma.length > 1 && byComma.every((c) => isCatalogListClause(c))) {
       out.push(...byComma);
     } else {
       out.push(part);
@@ -79,6 +128,7 @@ function splitCatalogClauses(text: string): string[] {
  * Catalog:
  * - 列表「名称」均含「自动化测试-周度」
  * - 列表「名称」不只含「自动化测试-周度」
+ * - 列表「导出类型」均为「周度存档」或「月度存档」
  * - 分页在第 1 页
  * Combined with ； or ，.
  */
@@ -91,8 +141,14 @@ export function parseListFilterAssert(text: string): ListFilterAssert | null {
   for (const clause of clauses) {
     const contains = parseContainsClause(clause);
     if (contains) {
-      if (result.contains) return null;
+      if (result.contains || result.inSet) return null;
       result.contains = contains;
+      continue;
+    }
+    const inSet = parseInSetClause(clause);
+    if (inSet) {
+      if (result.inSet || result.contains) return null;
+      result.inSet = inSet;
       continue;
     }
     const page = parsePageClause(clause);
@@ -103,7 +159,7 @@ export function parseListFilterAssert(text: string): ListFilterAssert | null {
     }
     return null;
   }
-  if (!result.contains && result.page == null) return null;
+  if (!result.contains && !result.inSet && result.page == null) return null;
   return result;
 }
 

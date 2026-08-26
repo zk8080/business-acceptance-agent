@@ -49,6 +49,62 @@ describe("compileByRules", () => {
     );
   });
 
+  it("rewrites 列头漏斗口语 to 列筛选", () => {
+    const { steps } = compileByRules(
+      formOf([
+        { action: "点击「导出类型」列头的漏斗图标" },
+        { action: "再次点击「导出类型」列头的漏斗图标" },
+      ]),
+    );
+    expect(steps[0]!.action).toBe("点击「导出类型」列筛选");
+    expect(steps[1]!.action).toBe("点击「导出类型」列筛选");
+  });
+
+  it("rewrites 在筛选项中搜索 oral to catalog", () => {
+    const { steps } = compileByRules(
+      formOf([{ action: "在「在筛选项中搜索」输入「A10」" }]),
+    );
+    expect(steps[0]!.action).toBe("将「筛选项搜索」输入为「A10」");
+  });
+
+  it("rewrites 列值行操作口语 to catalog", () => {
+    const { steps } = compileByRules(
+      formOf([
+        {
+          action: "点击「名称」等于「自动化测试-周度」的「删除」图标",
+        },
+        { action: "点击「名称」为「自动化测试-周度」行的「删除」" },
+      ]),
+    );
+    expect(steps[0]!.action).toBe(
+      "点击「名称」为「自动化测试-周度」的「删除」",
+    );
+    expect(steps[1]!.action).toBe(
+      "点击「名称」为「自动化测试-周度」的「删除」",
+    );
+  });
+
+  it("rewrites 任务列表数字加1 to catalog", () => {
+    const { steps } = compileByRules(
+      formOf([
+        {
+          action: "",
+          expected: "「名称」为「自动化测试-月度」的任务列表数字加1",
+        },
+      ]),
+    );
+    expect(steps[0]!.expected).toBe(
+      "「名称」为「自动化测试-月度」的「任务列表」加 1",
+    );
+  });
+
+  it("does not invent a column for 点击「漏斗图标」", () => {
+    const { steps } = compileByRules(
+      formOf([{ action: "点击「漏斗图标」" }]),
+    );
+    expect(steps[0]!.action).toBe("点击「漏斗图标」");
+  });
+
   it("does not guess oral dropdown; leaves 选择中心编号271183 for LLM", () => {
     const { steps } = compileByRules(
       formOf([{ action: "选择中心编号271183" }]),

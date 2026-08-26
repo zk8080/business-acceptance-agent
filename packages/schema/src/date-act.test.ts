@@ -37,11 +37,50 @@ describe("parseDateAct", () => {
     expect(parseDateAct("将「类型」选择为「按项目生成中心任务」")).toBeNull();
   });
 
-  it("rejects time-of-day so DateTime cannot masquerade as a date", () => {
-    expect(parseDateAct("将「报告日期」填 2026-07-01 12:00")).toBeNull();
+  it("parses DateTime YYYY-MM-DD HH:mm:ss (HH:mm pads seconds)", () => {
+    expect(parseDateAct("将「开始时间」填 2026-08-24 10:00:00")).toEqual({
+      kind: "single",
+      field: "开始时间",
+      date: "2026-08-24",
+      time: "10:00:00",
+    });
+    expect(parseDateAct("将「结束时间」选择 2026-08-20 9:59:59")).toEqual({
+      kind: "single",
+      field: "结束时间",
+      date: "2026-08-20",
+      time: "09:59:59",
+    });
+    expect(parseDateAct("将「报告日期」填 2026-07-01 12:00")).toEqual({
+      kind: "single",
+      field: "报告日期",
+      date: "2026-07-01",
+      time: "12:00:00",
+    });
+  });
+
+  it("parses range DateTime when both sides have a clock", () => {
     expect(
-      parseDateAct("将「开始时间」填 2026-08-20 10:00:00"),
+      parseDateAct(
+        "将「个例任务分发时间」开始填 2026-07-01 10:00:00、结束填 2026-07-10 18:30:00",
+      ),
+    ).toEqual({
+      kind: "range",
+      field: "个例任务分发时间",
+      start: "2026-07-01",
+      end: "2026-07-10",
+      startTime: "10:00:00",
+      endTime: "18:30:00",
+    });
+    expect(
+      parseDateAct(
+        "将「个例任务分发时间」开始填 2026-07-01 10:00:00、结束填 2026-07-10",
+      ),
     ).toBeNull();
+  });
+
+  it("rejects invalid clocks and 选择为 dropdown", () => {
+    expect(parseDateAct("将「开始时间」填 2026-08-20 24:00:00")).toBeNull();
+    expect(parseDateAct("将「开始时间」填 12:00:00")).toBeNull();
   });
 
   it("rejects first-visible / incomplete range / no quotes", () => {

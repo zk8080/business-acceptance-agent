@@ -34,11 +34,23 @@ describe("compileGate", () => {
     expect(alias.vetoReason).toBe("range_as_single");
   });
 
-  it("vetoes datetime fill sentences", () => {
+  it("accepts DateTime YYYY-MM-DD HH:mm:ss", () => {
     const g = compileGate({
       key: "1",
       kind: "step",
-      action: "将「报告日期」填 2026-07-01 12:00",
+      action: "将「开始时间」填 2026-08-24 10:00:00",
+      expected: "",
+    });
+    expect(g.ok).toBe(true);
+    expect(g.preview.backend).toBe("playwright");
+    expect(g.vetoReason).toBeUndefined();
+  });
+
+  it("vetoes time-only / week-month fill sentences", () => {
+    const g = compileGate({
+      key: "1",
+      kind: "step",
+      action: "将「开始时间」填 10:00:00",
       expected: "",
     });
     expect(g.ok).toBe(false);

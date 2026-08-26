@@ -3,8 +3,12 @@ import type { CaseFormModel, CaseFormStep } from "./plain-case.js";
 import { parseCheckboxAct } from "./checkbox-act.js";
 import { parseDateAct } from "./date-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
-import { parseInputAct } from "./input-act.js";
+import { isFilterSearchField, parseInputAct } from "./input-act.js";
+import { parseColumnFilterAct } from "./column-filter-act.js";
+import { parseRowActionClick } from "./row-action-act.js";
+import { parseWaitSleep } from "./wait-act.js";
 import { parseListFilterAssert, rewriteOralListFilter } from "./list-assert.js";
+import { parseRowCellAssert } from "./row-cell-assert.js";
 
 const QUOTE = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/;
 const QUOTE_ALL = /[「"'【\[]([^」"'】\]]{1,40})[」"'】\]]/g;
@@ -362,6 +366,22 @@ export function parseFieldStateAssert(text: string): FieldStateAssert | null {
 
   const value = namedVal?.[2] ?? defaultVal?.[1];
   if (!locked && !value) return null;
+  // 「名称」为「x」的「任务列表」加 1 is a row cell, not a form field.
+  if (parseRowCellAssert(t)) return null;
+  if (namedVal) {
+    const after = t
+      .slice((namedVal.index ?? 0) + namedVal[0].length)
+      .replace(/[。；;]+$/g, "")
+      .trim();
+    if (
+      after &&
+      !/^(?:且)?(?:只读|不可改|不可修改|不能改|不能修改|禁用|disabled|readonly)\s*$/i.test(
+        after,
+      )
+    ) {
+      return null;
+    }
+  }
   return {
     name: normalizeLabelText(name),
     ...(value ? { value: value.trim() } : {}),
@@ -589,19 +609,9 @@ export function promoteFieldStateAsserts(
     const expected = (s.expected ?? "").trim();
     const errorFields = parseFieldErrorAsserts(expected);
     if (errorFields && errorFields.length > 1) {
-      if (s.action.trim()) {
-        next.push({ ...s, expected: "" });
-      }
-      const plain = formatAssertDomPlain({ fields: errorFields });
-      next.push({
-        key: newKey(),
-        kind: "step",
-        action: "",
-        expected: plain.expected,
-      });
-      warnings?.push(
-        `「${expected.slice(0, 24)}」已改写为 DOM 校验错误断言（不走视觉模型）`,
-      );
+      // Keep 操作+期望 on one card. YAML still stores act + assertDom;
+      // caseYamlToForm pairs them back.
+      next.push(s);
       continue;
     }
     let parsed = parseFieldStateAssert(expected);
@@ -619,7 +629,9 @@ export function promoteFieldStateAsserts(
       continue;
     }
     if (s.action.trim()) {
-      next.push({ ...s, expected: "" });
+      // Do not split 点击「保存」 + 「名称」为「…」 into a second card.
+      next.push(s);
+      continue;
     }
     next.push({
       key: newKey(),
@@ -669,6 +681,10 @@ export function promoteCaseYamlSteps(yaml: CaseYaml): CaseYaml {
     const listOral = rewriteOralListFilter(step.assert, prevTexts);
     const assertText = listOral ?? step.assert;
     if (parseListFilterAssert(assertText)) {
+      steps.push({ assert: assertText });
+      continue;
+    }
+    if (parseRowCellAssert(assertText)) {
       steps.push({ assert: assertText });
       continue;
     }
@@ -728,6 +744,13 @@ const PREVIEW_VL: StepPreview = {
 
 function previewActionPart(action: string, pf: boolean): StepPreview | null {
   if (!action) return null;
+  if (parseWaitSleep(action)) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint: "空等写出的秒数/毫秒，不打视觉模型。",
+    };
+  }
   if (ACT_CLICK.test(action) && !ACT_VETO.test(action) && pf) {
     return {
       backend: "playwright",
@@ -746,20 +769,30 @@ function previewActionPart(action: string, pf: boolean): StepPreview | null {
     };
   }
   if (parseDateAct(action)) {
+    const typed = parseDateAct(action);
+    const withTime =
+      (typed?.kind === "single" && typed.time) ||
+      (typed?.kind === "range" && typed.startTime);
     return {
       backend: pf ? "playwright" : "midscene",
       label: pf ? "将走 Playwright" : "将走视觉模型",
       hint: pf
-        ? "单日或区间日期点日历格，不打视觉模型。"
+        ? withTime
+          ? "日期时间点日历格再点时分秒列，面板里点确定，不用 Esc/Enter。"
+          : "单日或区间日期点日历格，不打视觉模型。"
         : "打开 Playwright-first 后，日期走日历格。",
     };
   }
   if (parseInputAct(action)) {
+    const typed = parseInputAct(action);
+    const filterSearch = typed ? isFilterSearchField(typed.field) : false;
     return {
       backend: pf ? "playwright" : "midscene",
       label: pf ? "将走 Playwright" : "将走视觉模型",
       hint: pf
-        ? "普通输入/清空走 form-item；搜索框只填不提交，不打视觉模型。"
+        ? filterSearch
+          ? "漏斗面板里的「在筛选项中搜索」，只填不回车，不打列表搜索框。"
+          : "普通输入/清空走 form-item；搜索框只填不提交，不打视觉模型。"
         : "打开 Playwright-first 后，输入为/清空走 DOM。",
     };
   }
@@ -770,6 +803,24 @@ function previewActionPart(action: string, pf: boolean): StepPreview | null {
       hint: pf
         ? "勾选/取消勾选唯一 checkbox，不打视觉模型。"
         : "打开实验开关后，精确勾选走 Playwright。",
+    };
+  }
+  if (parseColumnFilterAct(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "按列头找唯一漏斗触发器打开筛选面板，不按字面点「漏斗图标」。"
+        : "打开 Playwright-first 后，列筛选走表头漏斗。",
+    };
+  }
+  if (parseRowActionClick(action)) {
+    return {
+      backend: pf ? "playwright" : "midscene",
+      label: pf ? "将走 Playwright" : "将走视觉模型",
+      hint: pf
+        ? "按列值定位唯一行再点该行操作；无文本图标认 Tooltip / aria-label / title，不点第一行。"
+        : "打开 Playwright-first 后，列值行操作走表格 DOM。",
     };
   }
   if (parseDropdownAct(action)) {
@@ -801,6 +852,17 @@ function previewExpectedPart(expected: string, pf: boolean): StepPreview | null 
       hint: pf
         ? "认 form-item-explain / 错误 class，不看截图。"
         : "打开 Playwright-first 后，必填红框走 DOM。",
+    };
+  }
+  const rowCell = parseRowCellAssert(expected);
+  if (rowCell) {
+    return {
+      backend: "playwright",
+      label: "将走 Playwright",
+      hint:
+        rowCell.mode === "add"
+          ? "按列值定位唯一行再读单元格；加 N 对比点击该行前记下的数字。"
+          : "按列值定位唯一行再读单元格，不看截图。",
     };
   }
   const field = parseFieldStateAssert(expected);
@@ -840,7 +902,11 @@ function previewExpectedPart(expected: string, pf: boolean): StepPreview | null 
   }
   const dismiss = parseDismissResultAssert(expected);
   if (dismiss) {
-    if (dismiss.remainder && !parseFirstRowAssert(dismiss.remainder)) {
+    if (
+      dismiss.remainder &&
+      !parseFirstRowAssert(dismiss.remainder) &&
+      !parseRowCellAssert(dismiss.remainder)
+    ) {
       return {
         backend: "midscene",
         label: "将走视觉模型",

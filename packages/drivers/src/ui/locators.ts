@@ -2,9 +2,12 @@ import type { Locator, Page } from "playwright-core";
 import {
   isSearchInputField,
   isSearchSubmitRef,
+  isFilterSearchField,
   parseFieldStateAssert,
   type FieldStateAssert,
   type ListFilterAssert,
+  type RowActionClick,
+  type RowCellAssert,
 } from "@baa/schema";
 import {
   findFieldControl,
@@ -307,6 +310,18 @@ async function readTableColumnOnce(
           }
           return false;
         };
+        const headerTitle = (th: TableWalkEl) => {
+          for (const el of th.querySelectorAll("*")) {
+            if (token(el, /(^|-)table-column-title$/)) {
+              const t = norm(String(el.textContent || ""));
+              if (t) return t;
+            }
+          }
+          return norm(String(th.textContent || "")).replace(
+            /(筛选|Filter)$/i,
+            "",
+          );
+        };
         const insideHeader = (el: TableWalkEl) => {
           let p: TableWalkEl | null = el;
           while (p) {
@@ -331,7 +346,7 @@ async function readTableColumnOnce(
             box.querySelector("thead");
           if (!headRoot) continue;
           const headers = [...headRoot.querySelectorAll("th")].map((th) =>
-            norm(String(th.textContent || "")),
+            headerTitle(th),
           );
           const idx = headers.findIndex((h) => h === want);
           if (idx < 0) continue;
@@ -429,6 +444,238 @@ export async function assertFirstRowCell(
   );
 }
 
+export type KeyedRowCellsRead = {
+  status: "ok" | "miss" | "ambiguous-rows";
+  cells: Record<string, string>;
+};
+
+type KeyedRowWalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  parentElement: KeyedRowWalkEl | null;
+  getBoundingClientRect: () => { width: number; height: number; top: number };
+  querySelectorAll: (s: string) => Iterable<KeyedRowWalkEl>;
+  querySelector: (s: string) => KeyedRowWalkEl | null;
+  getAttribute: (n: string) => string | null;
+  contains: (n: KeyedRowWalkEl) => boolean;
+};
+
+/**
+ * Unique row by exact column value; merge antd fixed-column clones by
+ * data-row-key (else same y). Cell map is header → trimmed text.
+ */
+export async function readKeyedRowCells(
+  page: Page,
+  spec: { column: string; value: string },
+): Promise<KeyedRowCellsRead> {
+  const miss: KeyedRowCellsRead = { status: "miss", cells: {} };
+  const raw = await page
+    .locator("body")
+    .evaluate(
+      (root: KeyedRowWalkEl, args: { column: string; value: string }) => {
+        const collapse = (t: string) => t.replace(/\s+/g, "").trim();
+        const vis = (el: KeyedRowWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const token = (el: KeyedRowWalkEl, re: RegExp) => {
+          for (const c of el.classList) {
+            if (re.test(c)) return true;
+          }
+          return false;
+        };
+        const headerTitle = (th: KeyedRowWalkEl) => {
+          for (const el of th.querySelectorAll("*")) {
+            if (token(el, /(^|-)table-column-title$/)) {
+              const t = collapse(String(el.textContent || ""));
+              if (t) return t;
+            }
+          }
+          return collapse(String(th.textContent || "")).replace(
+            /(筛选|Filter)$/i,
+            "",
+          );
+        };
+        const insideHeader = (el: KeyedRowWalkEl) => {
+          let p: KeyedRowWalkEl | null = el;
+          while (p) {
+            if (token(p, /(^|-)table-header$/)) return true;
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const wantCol = collapse(args.column);
+        const wantVal = collapse(args.value);
+        let containers = [...root.querySelectorAll("*")].filter(
+          (el) => vis(el) && token(el, /(^|-)table-container$/),
+        );
+        if (containers.length === 0) {
+          containers = [...root.querySelectorAll("*")].filter(
+            (el) => vis(el) && token(el, /(^|-)table$/),
+          );
+        }
+        containers = containers.filter(
+          (el) =>
+            !containers.some((other) => other !== el && el.contains(other)),
+        );
+        type RowPack = { key: string; cells: Record<string, string> };
+        const packs: RowPack[] = [];
+        for (const box of containers) {
+          const headRoot =
+            box.querySelector("[class$='-table-thead']") ||
+            box.querySelector("thead");
+          if (!headRoot) continue;
+          const headers = [...headRoot.querySelectorAll("th")].map((th) =>
+            headerTitle(th),
+          );
+          const bodies = [...box.querySelectorAll("tbody")].filter(
+            (tb) => !insideHeader(tb),
+          );
+          for (const bodyRoot of bodies) {
+            const rows = [...bodyRoot.querySelectorAll("tr")].filter((tr) => {
+              if (token(tr, /measure-row$/) || token(tr, /placeholder$/)) {
+                return false;
+              }
+              return token(tr, /(^|-)table-row$/) && vis(tr);
+            });
+            for (const row of rows) {
+              const tds = [...row.querySelectorAll("td")].filter(
+                (td) => td.parentElement === row,
+              );
+              const cells: Record<string, string> = {};
+              for (let i = 0; i < headers.length; i++) {
+                const h = headers[i];
+                if (!h) continue;
+                const text = String(tds[i]?.textContent || "")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                if (text && !cells[h]) cells[h] = text;
+              }
+              const top = Math.round(row.getBoundingClientRect().top);
+              const key = row.getAttribute("data-row-key") || `y:${top}`;
+              packs.push({ key, cells });
+            }
+          }
+        }
+        const idHits = packs.filter(
+          (p) => collapse(p.cells[wantCol] || "") === wantVal,
+        );
+        const keys = [...new Set(idHits.map((p) => p.key))];
+        if (keys.length === 0) return { status: "miss" as const, cells: {} };
+        if (keys.length > 1) {
+          return { status: "ambiguous-rows" as const, cells: {} };
+        }
+        const key = keys[0]!;
+        const merged: Record<string, string> = {};
+        for (const p of packs) {
+          if (p.key !== key) continue;
+          for (const [h, v] of Object.entries(p.cells)) {
+            if (v && !merged[h]) merged[h] = v;
+          }
+        }
+        return { status: "ok" as const, cells: merged };
+      },
+      { column: spec.column, value: spec.value },
+      { timeout: 2_000 },
+    )
+    .catch(() => null);
+  if (!raw || (raw.status !== "ok" && raw.status !== "ambiguous-rows")) {
+    return miss;
+  }
+  return { status: raw.status, cells: raw.cells ?? {} };
+}
+
+function parseCellInt(text: string): number | null {
+  const t = text.replace(/\s+/g, "").trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isInteger(n) ? n : null;
+}
+
+function cellOf(
+  cells: Record<string, string>,
+  target: string,
+): string | undefined {
+  const want = target.replace(/\s+/g, "").replace(/[*:：:：]+$/g, "").trim();
+  if (cells[target]) return cells[target];
+  for (const [k, v] of Object.entries(cells)) {
+    const n = k.replace(/\s+/g, "").replace(/[*:：:：]+$/g, "").trim();
+    if (n === want) return v;
+  }
+  return undefined;
+}
+
+/**
+ * Catalog 「名称」为「…」的「任务列表」加 1 / 为 1.
+ * Unique row; no .first(). add needs a pre-click snapshot of that row.
+ */
+export async function assertKeyedRowCell(
+  page: Page,
+  spec: RowCellAssert,
+  baseline?: Record<string, string> | null,
+  timeoutMs = DISMISS_TIMEOUT_MS,
+): Promise<void> {
+  const wantCol = spec.column.trim();
+  const wantVal = spec.value.trim();
+  const target = spec.target.trim();
+  let wantText: string | null = null;
+  if (spec.mode === "eq") {
+    wantText = spec.expected.trim();
+  } else {
+    const beforeRaw = baseline ? cellOf(baseline, target) : undefined;
+    if (beforeRaw == null || beforeRaw === "") {
+      throw new Error(
+        `没有上一次「${wantCol}」为「${wantVal}」的「${target}」记录。` +
+          `先写「点击「${wantCol}」为「${wantVal}」的「…」」，点的时候会记下该行数字。`,
+      );
+    }
+    const before = parseCellInt(beforeRaw);
+    if (before == null) {
+      throw new Error(
+        `记下的「${target}」不是纯数字（「${beforeRaw}」），无法加 ${spec.delta}`,
+      );
+    }
+    wantText = String(before + spec.delta);
+  }
+  const wantNorm = wantText.replace(/\s+/g, "");
+  const deadline = Date.now() + timeoutMs;
+  let last: KeyedRowCellsRead = { status: "miss", cells: {} };
+  while (Date.now() <= deadline) {
+    const hit = await readKeyedRowCells(page, {
+      column: wantCol,
+      value: wantVal,
+    });
+    last = hit;
+    if (hit.status === "ambiguous-rows") {
+      throw new Error(
+        `匹配到多行「${wantCol}」为「${wantVal}」，未猜测。写成「「名称」为「自动化测试-月度」的「任务列表」加 1」会按列值定位唯一行再读单元格。`,
+      );
+    }
+    if (hit.status === "ok") {
+      const got = cellOf(hit.cells, target);
+      if (got != null && got.replace(/\s+/g, "") === wantNorm) return;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (last.status === "miss") {
+    throw new Error(`未找到「${wantCol}」为「${wantVal}」的行`);
+  }
+  const got = cellOf(last.cells, target);
+  if (got == null || got === "") {
+    throw new Error(
+      `该行没有「${target}」列（「${wantCol}」为「${wantVal}」）`,
+    );
+  }
+  if (spec.mode === "add") {
+    throw new Error(
+      `「${wantCol}」为「${wantVal}」的「${target}」应为 ${wantText}（记下的值加 ${spec.delta}），实际为「${got}」`,
+    );
+  }
+  throw new Error(
+    `「${wantCol}」为「${wantVal}」的「${target}」应为「${wantText}」，实际为「${got}」`,
+  );
+}
+
 function cellHasNeedle(cell: string, needle: string): boolean {
   const c = cell.replace(/\s+/g, "");
   const n = needle.replace(/\s+/g, "");
@@ -506,6 +753,35 @@ export async function assertListFilter(
           continue;
         }
       }
+      if (spec.inSet) {
+        const hits = await readTableColumnOnce(page, spec.inSet.column);
+        if (hits.length > 1) {
+          throw new Error(
+            `列表「${spec.inSet.column}」匹配到多个表格，未猜测`,
+          );
+        }
+        const values = hits[0]?.values ?? [];
+        if (values.length === 0) {
+          last = `未找到列表「${spec.inSet.column}」`;
+        } else {
+          const allowed = new Set(
+            spec.inSet.values.map((v) => v.replace(/\s+/g, "")),
+          );
+          const bad = values.filter((v) => !allowed.has(v.replace(/\s+/g, "")));
+          if (bad.length > 0) {
+            const names = spec.inSet.values.map((v) => `「${v}」`).join("或");
+            last =
+              `列表「${spec.inSet.column}」均应为${names}，` +
+              `实际含「${[...new Set(bad)].join("」「")}」`;
+          } else {
+            last = "";
+          }
+        }
+        if (last) {
+          await new Promise((r) => setTimeout(r, 50));
+          continue;
+        }
+      }
       if (spec.page != null) {
         const got = await readActivePageOnce(page);
         if (got === "ambiguous") {
@@ -535,7 +811,7 @@ export async function assertListFilter(
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(
-    `${last}。写成「列表「名称」均含「关键字」」或「列表「名称」不只含「关键字」」；分页写成「分页在第 1 页」；找不到或重名不会回退视觉模型。`,
+    `${last}。写成「列表「名称」均含「关键字」」或「列表「名称」不只含「关键字」」或「列表「导出类型」均为「甲」或「乙」」；分页写成「分页在第 1 页」；找不到或重名不会回退视觉模型。`,
   );
 }
 
@@ -543,8 +819,774 @@ export function isDismissControlRef(ref: string): boolean {
   return /^(保存|确定|确认|取消|关闭|提交)$/.test(ref.replace(/\s+/g, ""));
 }
 
+const TABLE_FILTER_DROPDOWN_SEL =
+  "[class$='-table-filter-dropdown'], [class*='-table-filter-dropdown ']";
+const BAA_COL_FILTER_ATTR = "data-baa-col-filter";
+
+async function uniqueFilterDropdown(
+  page: Page,
+): Promise<Locator | "miss" | "ambiguous"> {
+  return uniqueVisible(page.locator(TABLE_FILTER_DROPDOWN_SEL));
+}
+
+type FilterTriggerMark = "miss" | "ambiguous" | "open" | "closed";
+
+type FilterWalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  parentElement: FilterWalkEl | null;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (s: string) => Iterable<FilterWalkEl>;
+  querySelector: (s: string) => FilterWalkEl | null;
+  getAttribute: (n: string) => string | null;
+  setAttribute: (n: string, v: string) => void;
+  removeAttribute: (n: string) => void;
+};
+
+async function markColumnFilterTrigger(
+  page: Page,
+  column: string,
+): Promise<FilterTriggerMark> {
+  return page
+    .evaluate(
+      (args: { want: string; attr: string }) => {
+        const doc = (
+          globalThis as unknown as {
+            document: {
+              querySelectorAll: (s: string) => Iterable<FilterWalkEl>;
+              body: FilterWalkEl | null;
+            };
+          }
+        ).document;
+        for (const n of doc.querySelectorAll(`[${args.attr}]`)) {
+          n.removeAttribute(args.attr);
+        }
+        const root = doc.body;
+        if (!root) return "miss" as const;
+        const norm = (t: string) =>
+          t
+            .replace(/\s+/g, "")
+            .replace(/[*:：:：]+$/g, "")
+            .replace(/[*:：:]/g, "")
+            .trim();
+        const vis = (el: FilterWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const token = (el: FilterWalkEl, re: RegExp) => {
+          for (const c of el.classList) {
+            if (re.test(c)) return true;
+          }
+          return false;
+        };
+        const headerTitle = (th: FilterWalkEl) => {
+          for (const el of th.querySelectorAll("*")) {
+            if (token(el, /(^|-)table-column-title$/)) {
+              const t = norm(String(el.textContent || ""));
+              if (t) return t;
+            }
+          }
+          return norm(String(th.textContent || "")).replace(
+            /(筛选|Filter)$/i,
+            "",
+          );
+        };
+        const inTableHeader = (el: FilterWalkEl) => {
+          let p: FilterWalkEl | null = el;
+          while (p) {
+            if (token(p, /(^|-)table-header$/)) return true;
+            if (token(p, /(^|-)table-body$/)) return false;
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const isTrigger = (el: FilterWalkEl) =>
+          token(el, /(^|-)table-filter-trigger$/);
+        const isOpen = (el: FilterWalkEl) => {
+          if (el.getAttribute("aria-expanded") === "true") return true;
+          return (
+            token(el, /(^|-)dropdown-open$/) ||
+            token(el, /(^|-)filter-trigger-open$/)
+          );
+        };
+        const want = norm(args.want);
+        let containers = [...root.querySelectorAll("*")].filter(
+          (el) => vis(el) && token(el, /(^|-)table-container$/),
+        );
+        if (containers.length === 0) {
+          containers = [...root.querySelectorAll("*")].filter(
+            (el) => vis(el) && token(el, /(^|-)table$/),
+          );
+        }
+        const found: FilterWalkEl[] = [];
+        for (const box of containers) {
+          const headRoot =
+            box.querySelector("[class$='-table-thead']") ||
+            box.querySelector("thead");
+          if (!headRoot) continue;
+          const matched = [...headRoot.querySelectorAll("th")].filter(
+            (th) => headerTitle(th) === want,
+          );
+          if (matched.length !== 1) continue;
+          const th = matched[0]!;
+          let triggers = [...th.querySelectorAll("*")].filter(
+            (el) => vis(el) && isTrigger(el),
+          );
+          if (triggers.length === 0 && vis(th) && isTrigger(th)) {
+            triggers = [th];
+          }
+          if (triggers.length > 1) {
+            const headerOnes = triggers.filter(inTableHeader);
+            if (headerOnes.length === 1) triggers = headerOnes;
+            else continue;
+          }
+          if (triggers.length === 1) found.push(triggers[0]!);
+        }
+        let hits = found;
+        if (hits.length > 1) {
+          const headerHits = hits.filter(inTableHeader);
+          if (headerHits.length === 1) hits = headerHits;
+        }
+        if (hits.length === 0) return "miss" as const;
+        if (hits.length > 1) return "ambiguous" as const;
+        const trigger = hits[0]!;
+        trigger.setAttribute(args.attr, "1");
+        return isOpen(trigger) ? ("open" as const) : ("closed" as const);
+      },
+      { want: column, attr: BAA_COL_FILTER_ATTR },
+    )
+    .catch(() => "miss" as const);
+}
+
+async function muteTableFilterDropdowns(page: Page): Promise<void> {
+  await page
+    .evaluate((sel: string) => {
+      type PeEl = FilterWalkEl & {
+        style: {
+          pointerEvents: string;
+          removeProperty: (n: string) => void;
+        };
+      };
+      const doc = (
+        globalThis as unknown as {
+          document: { querySelectorAll: (s: string) => Iterable<PeEl> };
+        }
+      ).document;
+      const mute = (el: PeEl) => {
+        if (!el.getAttribute("data-baa-filter-pe")) {
+          el.setAttribute("data-baa-filter-pe", el.style.pointerEvents);
+        }
+        el.style.pointerEvents = "none";
+      };
+      for (const el of doc.querySelectorAll(sel)) {
+        mute(el);
+        const parent = el.parentElement as PeEl | null;
+        if (
+          parent &&
+          [...parent.classList].some((c) => /(^|-)dropdown$/.test(c))
+        ) {
+          mute(parent);
+        }
+      }
+    }, TABLE_FILTER_DROPDOWN_SEL)
+    .catch(() => undefined);
+}
+
+async function unmuteTableFilterDropdowns(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      type PeEl = FilterWalkEl & {
+        style: {
+          pointerEvents: string;
+          removeProperty: (n: string) => void;
+        };
+      };
+      const doc = (
+        globalThis as unknown as {
+          document: { querySelectorAll: (s: string) => Iterable<PeEl> };
+        }
+      ).document;
+      for (const el of doc.querySelectorAll("[data-baa-filter-pe]")) {
+        const prev = el.getAttribute("data-baa-filter-pe") || "";
+        if (prev) el.style.pointerEvents = prev;
+        else el.style.removeProperty("pointer-events");
+        el.removeAttribute("data-baa-filter-pe");
+      }
+    })
+    .catch(() => undefined);
+}
+
+const FILTER_PANEL_OPTION_SEL = [
+  "label.susar-checkbox-wrapper",
+  "label.ant-checkbox-wrapper",
+  "label[class$='-checkbox-wrapper']",
+  "label[class*='-checkbox-wrapper ']",
+  "[class*='filter-dropdown-btns'] button",
+  "[class$='-table-filter-dropdown-btns'] button",
+].join(", ");
+
+/** Visible filter overlay that actually has checkboxes / 确定/重置. */
+async function filterPanelReady(page: Page): Promise<boolean> {
+  const drop = await uniqueFilterDropdown(page);
+  if (drop === "miss" || drop === "ambiguous") return false;
+  const n = await drop
+    .locator(FILTER_PANEL_OPTION_SEL)
+    .filter({ visible: true })
+    .count()
+    .catch(() => 0);
+  return n >= 1;
+}
+
+async function waitFilterPanelReady(
+  page: Page,
+  timeoutMs = 3_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    if (await filterPanelReady(page)) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
+
+async function waitFilterDropdownHidden(
+  page: Page,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  const loc = page.locator(TABLE_FILTER_DROPDOWN_SEL);
+  while (Date.now() <= deadline) {
+    const n = await loc.filter({ visible: true }).count().catch(() => 0);
+    if (n === 0) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+function isFilterDismissRef(ref: string): boolean {
+  return /^(确定|确认|重置|取消|关闭)$/.test(ref.replace(/\s+/g, ""));
+}
+
+async function clickMarkedColumnFilterTrigger(page: Page): Promise<boolean> {
+  const loc = page.locator(`[${BAA_COL_FILTER_ATTR}="1"]`);
+  await muteTableFilterDropdowns(page);
+  let clicked = false;
+  try {
+    clicked = await loc
+      .click({ force: true, timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+  } finally {
+    await unmuteTableFilterDropdowns(page);
+  }
+  await loc
+    .evaluate(
+      (el: FilterWalkEl, attr: string) => {
+        el.removeAttribute(attr);
+      },
+      BAA_COL_FILTER_ATTR,
+      { timeout: 800 },
+    )
+    .catch(() => undefined);
+  if (!clicked) return false;
+  return waitFilterPanelReady(page);
+}
+
+/**
+ * Catalog 点击「导出类型」列筛选: unique table-header filter trigger.
+ * Skip only when the panel is really showing options (applied/blue trigger
+ * is not "open"). After 确定 the overlay may still be closing — a click
+ * would toggle it shut; wait for options, retry once if we closed leftover.
+ * Mute leftover filter dropdowns, then Playwright click ({ force: true }).
+ * Not 点击「漏斗图标」; no .first(); no Esc.
+ */
+export async function tryColumnFilterClick(
+  page: Page,
+  column: string,
+): Promise<DomAttempt> {
+  if (await filterPanelReady(page)) return "ok";
+  const marked = await markColumnFilterTrigger(page, column);
+  if (marked === "miss" || marked === "ambiguous") return marked;
+  if (await clickMarkedColumnFilterTrigger(page)) return "ok";
+  const again = await markColumnFilterTrigger(page, column);
+  if (again === "miss" || again === "ambiguous") return again;
+  if (await clickMarkedColumnFilterTrigger(page)) return "ok";
+  return "miss";
+}
+
+const BAA_ROW_ATTR = "data-baa-row";
+const BAA_ROW_ACT_ATTR = "data-baa-row-act";
+const BAA_ROW_CAND_ATTR = "data-baa-row-cand";
+const ROW_ACTION_WAIT_MS = 3_000;
+
+type RowActionMark =
+  | "miss"
+  | "ambiguous"
+  | "ambiguous-rows"
+  | "ambiguous-action"
+  | "ok"
+  | "row";
+
+export type RowActionAttempt =
+  | "ok"
+  | "miss"
+  | "ambiguous"
+  | "ambiguous-rows"
+  | "ambiguous-action";
+
+type RowWalkEl = {
+  classList: Iterable<string>;
+  textContent: string | null;
+  tagName: string;
+  parentElement: RowWalkEl | null;
+  getBoundingClientRect: () => {
+    width: number;
+    height: number;
+    x: number;
+    y: number;
+    top: number;
+  };
+  querySelectorAll: (s: string) => Iterable<RowWalkEl>;
+  querySelector: (s: string) => RowWalkEl | null;
+  getAttribute: (n: string) => string | null;
+  setAttribute: (n: string, v: string) => void;
+  removeAttribute: (n: string) => void;
+  contains: (n: RowWalkEl) => boolean;
+};
+
+/**
+ * Unique table + unique row whose cell equals `value`, then the named
+ * control in 「操作」 (or the whole row). Names: visible text / aria-label /
+ * title / alt. Tooltip-only icons are marked as hover candidates.
+ */
+async function markRowAction(
+  page: Page,
+  spec: RowActionClick,
+): Promise<RowActionMark> {
+  return page
+    .evaluate(
+      (args: {
+        column: string;
+        value: string;
+        action: string;
+        rowAttr: string;
+        actAttr: string;
+        candAttr: string;
+      }) => {
+        const doc = (
+          globalThis as unknown as {
+            document: {
+              querySelectorAll: (s: string) => Iterable<RowWalkEl>;
+              getElementById: (id: string) => RowWalkEl | null;
+              body: RowWalkEl | null;
+            };
+          }
+        ).document;
+        for (const n of doc.querySelectorAll(`[${args.rowAttr}]`)) {
+          n.removeAttribute(args.rowAttr);
+        }
+        for (const n of doc.querySelectorAll(`[${args.actAttr}]`)) {
+          n.removeAttribute(args.actAttr);
+        }
+        for (const n of doc.querySelectorAll(`[${args.candAttr}]`)) {
+          n.removeAttribute(args.candAttr);
+        }
+        const root = doc.body;
+        if (!root) return "miss" as const;
+        const collapse = (t: string) => t.replace(/\s+/g, "").trim();
+        const vis = (el: RowWalkEl) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const token = (el: RowWalkEl, re: RegExp) => {
+          for (const c of el.classList) {
+            if (re.test(c)) return true;
+          }
+          return false;
+        };
+        const headerTitle = (th: RowWalkEl) => {
+          for (const el of th.querySelectorAll("*")) {
+            if (token(el, /(^|-)table-column-title$/)) {
+              const t = collapse(String(el.textContent || ""));
+              if (t) return t;
+            }
+          }
+          return collapse(String(th.textContent || "")).replace(
+            /(筛选|Filter)$/i,
+            "",
+          );
+        };
+        const insideHeader = (el: RowWalkEl) => {
+          let p: RowWalkEl | null = el;
+          while (p) {
+            if (token(p, /(^|-)table-header$/)) return true;
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const isClickable = (el: RowWalkEl) => {
+          if (token(el, /(^|-)table-filter-trigger$/)) return false;
+          const tag = String(el.tagName || "").toLowerCase();
+          if (tag === "button" || tag === "a") return true;
+          const role = el.getAttribute("role") || "";
+          if (role === "button" || role === "link" || role === "img") {
+            return true;
+          }
+          for (const c of el.classList) {
+            if (/(^|-)btn(-|$)/.test(c)) return true;
+            if (c === "anticon" || /(^|-)icon$/.test(c)) return true;
+          }
+          return false;
+        };
+        const inTooltip = (node: RowWalkEl) => {
+          let p: RowWalkEl | null = node;
+          while (p) {
+            if (token(p, /tooltip/)) return true;
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const namesOf = (el: RowWalkEl): string[] => {
+          const out: string[] = [];
+          const push = (s: string) => {
+            const n = collapse(s);
+            if (n) out.push(n);
+          };
+          const from = (node: RowWalkEl) => {
+            if (inTooltip(node)) return;
+            push(node.getAttribute("aria-label") || "");
+            push(node.getAttribute("title") || "");
+            push(node.getAttribute("alt") || "");
+            const labelled = node.getAttribute("aria-labelledby") || "";
+            for (const id of labelled.split(/\s+/).filter(Boolean)) {
+              const lab = doc.getElementById(id);
+              if (lab && !inTooltip(lab)) push(String(lab.textContent || ""));
+            }
+          };
+          from(el);
+          for (const child of el.querySelectorAll("*")) from(child);
+          const tipInside = [...el.querySelectorAll("*")].some((c) =>
+            token(c, /tooltip/),
+          );
+          if (!tipInside) {
+            const text = collapse(String(el.textContent || ""));
+            if (text && text.length <= 40) push(text);
+          }
+          return out;
+        };
+        const outermost = (nodes: RowWalkEl[]): RowWalkEl[] =>
+          nodes.filter(
+            (el) => !nodes.some((other) => other !== el && other.contains(el)),
+          );
+        const wantCol = collapse(args.column);
+        const wantVal = collapse(args.value);
+        const wantAct = collapse(args.action);
+        let containers = [...root.querySelectorAll("*")].filter(
+          (el) => vis(el) && token(el, /(^|-)table-container$/),
+        );
+        if (containers.length === 0) {
+          containers = [...root.querySelectorAll("*")].filter(
+            (el) => vis(el) && token(el, /(^|-)table$/),
+          );
+        }
+        containers = containers.filter(
+          (el) =>
+            !containers.some((other) => other !== el && el.contains(other)),
+        );
+        const dedupeVisual = (els: RowWalkEl[]): RowWalkEl[] => {
+          const groups: { k: string; els: RowWalkEl[] }[] = [];
+          for (const el of els) {
+            const r = el.getBoundingClientRect();
+            const k = `${Math.round(r.x / 8) * 8},${Math.round(r.y / 8) * 8}`;
+            const g = groups.find((x) => x.k === k);
+            if (g) g.els.push(el);
+            else groups.push({ k, els: [el] });
+          }
+          return groups.map((g) => g.els[g.els.length - 1]!);
+        };
+        type Hit = { row: RowWalkEl; opCell: RowWalkEl; key: string };
+        const hits: Hit[] = [];
+        for (const box of containers) {
+          const headRoot =
+            box.querySelector("[class$='-table-thead']") ||
+            box.querySelector("thead");
+          if (!headRoot) continue;
+          const headers = [...headRoot.querySelectorAll("th")].map((th) =>
+            headerTitle(th),
+          );
+          const idx = headers.findIndex((h) => h === wantCol);
+          if (idx < 0) continue;
+          if (headers.filter((h) => h === wantCol).length > 1) continue;
+          const opHits = headers
+            .map((h, i) => (h === "操作" ? i : -1))
+            .filter((i) => i >= 0);
+          const opIdx = opHits.length === 1 ? opHits[0]! : -1;
+          const bodies = [...box.querySelectorAll("tbody")].filter(
+            (tb) => !insideHeader(tb),
+          );
+          for (const bodyRoot of bodies) {
+            const rows = [...bodyRoot.querySelectorAll("tr")].filter((tr) => {
+              if (token(tr, /measure-row$/) || token(tr, /placeholder$/)) {
+                return false;
+              }
+              return token(tr, /(^|-)table-row$/) && vis(tr);
+            });
+            for (const row of rows) {
+              const cells = [...row.querySelectorAll("td")].filter(
+                (td) => td.parentElement === row,
+              );
+              const cell = cells[idx];
+              if (!cell) continue;
+              if (collapse(String(cell.textContent || "")) !== wantVal) {
+                continue;
+              }
+              const top = Math.round(row.getBoundingClientRect().top);
+              const key = row.getAttribute("data-row-key") || `y:${top}`;
+              const opCell =
+                opIdx >= 0 && cells[opIdx] ? cells[opIdx]! : row;
+              hits.push({ row, opCell, key });
+            }
+          }
+        }
+        if (hits.length === 0) return "miss" as const;
+        const keys = [...new Set(hits.map((h) => h.key))];
+        if (keys.length > 1) return "ambiguous-rows" as const;
+        const group = hits.filter((h) => h.key === keys[0]);
+        const visOp = group.map((h) => h.opCell).filter((c) => vis(c));
+        const sticky = visOp.filter(
+          (c) =>
+            token(c, /table-cell-fix-right/) ||
+            token(c, /table-cell-fix-left/),
+        );
+        const pool = sticky.length ? sticky : visOp;
+        const scope = pool[pool.length - 1] ?? group[group.length - 1]!.row;
+        const clickables = outermost(
+          [...scope.querySelectorAll("*")].filter(
+            (el) => vis(el) && isClickable(el),
+          ),
+        );
+        const named = dedupeVisual(
+          clickables.filter((el) => namesOf(el).some((n) => n === wantAct)),
+        );
+        if (named.length > 1) return "ambiguous-action" as const;
+        if (named.length === 1) {
+          named[0]!.setAttribute(args.actAttr, "1");
+          return "ok" as const;
+        }
+        scope.setAttribute(args.rowAttr, "1");
+        clickables.forEach((el, i) => {
+          el.setAttribute(args.candAttr, String(i));
+        });
+        return "row" as const;
+      },
+      {
+        column: spec.column,
+        value: spec.value,
+        action: spec.action,
+        rowAttr: BAA_ROW_ATTR,
+        actAttr: BAA_ROW_ACT_ATTR,
+        candAttr: BAA_ROW_CAND_ATTR,
+      },
+    )
+    .catch(() => "miss" as const);
+}
+
+async function clickMarkedRowAction(page: Page): Promise<boolean> {
+  const loc = page.locator(`[${BAA_ROW_ACT_ATTR}="1"]`);
+  const n = await loc.filter({ visible: true }).count().catch(() => 0);
+  if (n !== 1) return false;
+  return loc
+    .click({ force: true, timeout: 2_000 })
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function candidateOwnsTooltip(
+  cand: Locator,
+  want: string,
+): Promise<boolean> {
+  type TipEl = {
+    classList: Iterable<string>;
+    textContent: string | null;
+    parentElement: TipEl | null;
+    getAttribute: (n: string) => string | null;
+    getBoundingClientRect: () => {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      top: number;
+      bottom: number;
+    };
+  };
+  return cand
+    .evaluate(
+      (el: TipEl, action: string) => {
+        const collapse = (t: string) => t.replace(/\s+/g, "").trim();
+        const doc = (
+          globalThis as unknown as {
+            document: {
+              getElementById: (id: string) => TipEl | null;
+              querySelectorAll: (s: string) => Iterable<TipEl>;
+            };
+            getComputedStyle: (n: TipEl) => {
+              display: string;
+              visibility: string;
+            };
+          }
+        );
+        const hidden = (node: TipEl) => {
+          const st = doc.getComputedStyle(node);
+          if (st.display === "none" || st.visibility === "hidden") return true;
+          let p: TipEl | null = node;
+          while (p) {
+            if ([...p.classList].some((c) => /tooltip-hidden/.test(c))) {
+              return true;
+            }
+            p = p.parentElement;
+          }
+          return false;
+        };
+        const owns = (node: TipEl | null) => {
+          if (!node) return false;
+          const ids = (node.getAttribute("aria-describedby") || "")
+            .split(/\s+/)
+            .filter(Boolean);
+          for (const id of ids) {
+            const t = doc.document.getElementById(id);
+            if (!t || hidden(t)) continue;
+            if (collapse(t.textContent || "") === action) return true;
+          }
+          return false;
+        };
+        let n: TipEl | null = el;
+        for (let i = 0; i < 4 && n; i++) {
+          if (owns(n)) return true;
+          n = n.parentElement;
+        }
+        const box = el.getBoundingClientRect();
+        const cx = box.x + box.width / 2;
+        const inners = [
+          ...doc.document.querySelectorAll(
+            "[class*='tooltip-inner'], [role='tooltip']",
+          ),
+        ];
+        for (const tip of inners) {
+          if (hidden(tip)) continue;
+          if (collapse(tip.textContent || "") !== action) continue;
+          const r = tip.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const tx = r.x + r.width / 2;
+          const justAbove =
+            r.bottom <= box.y + 8 && r.bottom >= box.y - 48;
+          const overlapY = !(r.bottom < box.y || r.top > box.y + box.height);
+          const centeredOnIcon = Math.abs(tx - cx) <= Math.max(20, box.width);
+          if (centeredOnIcon && (justAbove || overlapY)) return true;
+        }
+        return false;
+      },
+      want,
+      { timeout: 800 },
+    )
+    .catch(() => false);
+}
+
+async function hoverFindRowAction(
+  page: Page,
+  action: string,
+): Promise<RowActionAttempt> {
+  const want = action.replace(/\s+/g, "").trim();
+  const cands = page.locator(`[${BAA_ROW_CAND_ATTR}]`);
+  const n = await cands.count().catch(() => 0);
+  if (n === 0) return "miss";
+  let found: Locator | null = null;
+  for (let i = 0; i < n; i++) {
+    const cand = cands.nth(i);
+    if (!(await cand.isVisible().catch(() => false))) continue;
+    await page.mouse.move(0, 0).catch(() => undefined);
+    await cand.hover({ timeout: 800 }).catch(() => undefined);
+    const deadline = Date.now() + 400;
+    let matched = false;
+    while (Date.now() <= deadline) {
+      if (await candidateOwnsTooltip(cand, want)) {
+        matched = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    if (!matched) continue;
+    if (found) {
+      await page.mouse.move(0, 0).catch(() => undefined);
+      return "ambiguous-action";
+    }
+    found = cand;
+  }
+  await page.mouse.move(0, 0).catch(() => undefined);
+  if (!found) return "miss";
+  try {
+    await found.click({ force: true, timeout: 2_000 });
+    return "ok";
+  } catch {
+    return "miss";
+  }
+}
+
+/**
+ * Catalog 点击「名称」为「自动化测试-周度」的「删除」.
+ * Exact cell match; unique row or throw; no .first().
+ * Icon-only: Tooltip / aria-label / title. Prefer 「操作」 column.
+ */
+export async function tryRowActionClick(
+  page: Page,
+  spec: RowActionClick,
+  opts?: { onRowCells?: (cells: Record<string, string>) => void },
+): Promise<RowActionAttempt> {
+  const deadline = Date.now() + ROW_ACTION_WAIT_MS;
+  let last: RowActionAttempt = "miss";
+  const snap = async () => {
+    if (!opts?.onRowCells) return;
+    const hit = await readKeyedRowCells(page, {
+      column: spec.column,
+      value: spec.value,
+    });
+    if (hit.status === "ok") opts.onRowCells(hit.cells);
+  };
+  while (Date.now() <= deadline) {
+    const marked = await markRowAction(page, spec);
+    if (
+      marked === "ambiguous" ||
+      marked === "ambiguous-rows" ||
+      marked === "ambiguous-action"
+    ) {
+      return marked;
+    }
+    if (marked === "ok") {
+      await snap();
+      if (await clickMarkedRowAction(page)) return "ok";
+      last = "miss";
+    } else if (marked === "row") {
+      await snap();
+      return hoverFindRowAction(page, spec.action);
+    } else {
+      last = "miss";
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return last;
+}
+
 async function preferredClickRoots(page: Page): Promise<Locator[]> {
   const roots: Locator[] = [];
+  const filter = await uniqueFilterDropdown(page);
+  if (filter !== "miss" && filter !== "ambiguous") {
+    const footer = filter.locator(
+      "[class*='filter-dropdown-btns'], [class$='-table-filter-dropdown-btns']",
+    );
+    const footVis = footer.filter({ visible: true });
+    if ((await footVis.count().catch(() => 0)) === 1) {
+      roots.push(footVis);
+    }
+    roots.push(filter);
+  }
   const dialogs = page.getByRole("dialog").filter({ visible: true });
   if ((await dialogs.count().catch(() => 0)) > 0) {
     const dialog = dialogs.first();
@@ -650,6 +1692,11 @@ export async function tryCheckboxCheck(
   opts?: { group?: string; checked?: boolean },
 ): Promise<DomAttempt> {
   const want = opts?.checked !== false;
+  const filter = await uniqueFilterDropdown(page);
+  if (filter !== "miss" && filter !== "ambiguous") {
+    const inPanel = await checkboxInScope(filter, option, want);
+    if (inPanel !== "miss") return inPanel;
+  }
   const dialogs = page.getByRole("dialog").filter({ visible: true });
   const root: Locator =
     (await dialogs.count().catch(() => 0)) > 0
@@ -679,6 +1726,7 @@ export async function tryQuotedClick(page: Page, ref: string): Promise<DomAttemp
   if (isSearchSubmitRef(ref)) {
     return trySearchSubmit(page);
   }
+  const filterOpen = await uniqueFilterDropdown(page);
   const roots = await preferredClickRoots(page);
   const pageRootIndex = roots.length - 1;
   let sawAmbiguous = false;
@@ -701,6 +1749,13 @@ export async function tryQuotedClick(page: Page, ref: string): Promise<DomAttemp
     if (hit === "miss") continue;
     const inDialogOrFooter = !onPageFallback;
     await clickLocated(hit, inDialogOrFooter || onPageFallback);
+    if (
+      isFilterDismissRef(ref) &&
+      filterOpen !== "miss" &&
+      filterOpen !== "ambiguous"
+    ) {
+      await waitFilterDropdownHidden(page);
+    }
     return "ok";
   }
   const box = await tryCheckboxCheck(page, ref, { checked: true });
@@ -932,6 +1987,9 @@ export async function tryTextInputFill(
   field: string,
   text: string,
 ): Promise<DomAttempt> {
+  if (isFilterSearchField(field)) {
+    return tryFilterSearchFill(page, text);
+  }
   const root = await dialogOrBody(page);
   let control: Locator | "miss" | "ambiguous" = "miss";
   if (isSearchInputField(field)) {
@@ -949,6 +2007,41 @@ export async function tryTextInputFill(
       control = await findInputByPlaceholder(root, field);
     }
   }
+  if (control === "miss" || control === "ambiguous") return control;
+  try {
+    await control.fill(text, { timeout: 3_000 });
+    return "ok";
+  } catch {
+    if (text !== "") return "miss";
+    try {
+      await control.clear({ timeout: 3_000 });
+      return "ok";
+    } catch {
+      return "miss";
+    }
+  }
+}
+
+/**
+ * 将「筛选项搜索」输入为: unique input inside the open table filter
+ * dropdown. Fill only — do not press Enter; do not use the list 搜索框.
+ */
+async function tryFilterSearchFill(
+  page: Page,
+  text: string,
+): Promise<DomAttempt> {
+  const drop = await uniqueFilterDropdown(page);
+  if (drop === "miss" || drop === "ambiguous") return drop;
+  const control = await firstUniqueEditable(
+    drop.locator(
+      [
+        "[class*='filter-dropdown-search'] input:not([type=hidden]):not([type=checkbox])",
+        "input[placeholder*='筛选项']:not([type=hidden]):not([type=checkbox])",
+        "input[placeholder*='搜索']:not([type=hidden]):not([type=checkbox])",
+        "input:not([type=hidden]):not([type=checkbox])",
+      ].join(", "),
+    ),
+  );
   if (control === "miss" || control === "ambiguous") return control;
   try {
     await control.fill(text, { timeout: 3_000 });
@@ -1732,13 +2825,107 @@ async function gotoPickerMonth(
   return "miss";
 }
 
+async function timeColumns(panel: Locator): Promise<Locator[]> {
+  const loc = panel.locator(
+    "[class$='-picker-time-panel-column'], [class*='-picker-time-panel-column ']",
+  );
+  const n = await loc.count().catch(() => 0);
+  const out: Locator[] = [];
+  for (let i = 0; i < n; i++) {
+    const col = loc.nth(i);
+    if (await col.isVisible().catch(() => false)) out.push(col);
+  }
+  return out;
+}
+
+async function pickTimeCell(col: Locator, clock: string): Promise<DomAttempt> {
+  const pad = clock.padStart(2, "0");
+  const alts = pad === clock ? [pad] : [pad, clock];
+  const scrolled = await col
+    .evaluate(
+      (ul: { querySelectorAll: (s: string) => Iterable<{ textContent: string | null; offsetTop: number }>; scrollTop: number; clientHeight: number }, pads: string[]) => {
+        const items = [...ul.querySelectorAll("li")];
+        const hit = items.find((li) => {
+          const t = String(li.textContent || "").replace(/\s+/g, "");
+          return pads.includes(t) || pads.includes(t.padStart(2, "0"));
+        });
+        if (!hit) return false;
+        ul.scrollTop = hit.offsetTop - ul.clientHeight / 2;
+        return true;
+      },
+      alts,
+      { timeout: 800 },
+    )
+    .catch(() => false);
+  if (!scrolled) return "miss";
+  const loose = new RegExp(`^\\s*${pad}\\s*$`);
+  const hit = await uniqueVisible(col.locator("li").filter({ hasText: loose }));
+  if (hit === "miss" || hit === "ambiguous") return hit;
+  await hit.click({ timeout: 2_000 });
+  return "ok";
+}
+
+async function pickTimeOnPanel(
+  panel: Locator,
+  time: string,
+): Promise<DomAttempt> {
+  const cols = await timeColumns(panel);
+  if (cols.length < 2) return "miss";
+  const [hh, mm, ss] = time.split(":");
+  if (!hh || !mm) return "miss";
+  if (cols.length === 2) {
+    if (ss && ss !== "00") return "miss";
+    const hour = await pickTimeCell(cols[0]!, hh);
+    if (hour !== "ok") return hour;
+    return pickTimeCell(cols[1]!, mm);
+  }
+  const hour = await pickTimeCell(cols[0]!, hh);
+  if (hour !== "ok") return hour;
+  const minute = await pickTimeCell(cols[1]!, mm);
+  if (minute !== "ok") return minute;
+  return pickTimeCell(cols[2]!, ss || "00");
+}
+
+async function clickPickerOk(panel: Locator): Promise<boolean> {
+  const okWrap = panel.locator(
+    "[class$='-picker-ok'], [class*='-picker-ok ']",
+  ).filter({ visible: true });
+  const wrapN = await okWrap.count().catch(() => 0);
+  if (wrapN > 1) return false;
+  if (wrapN === 1) {
+    const inner = okWrap.locator("button").filter({ visible: true });
+    const innerN = await inner.count().catch(() => 0);
+    if (innerN > 1) return false;
+    const target = innerN === 1 ? inner : okWrap;
+    await target.click({ timeout: 2_000 }).catch(() => undefined);
+    return true;
+  }
+  const footer = panel.locator(
+    "[class*='-picker-footer'], [class*='-picker-ranges']",
+  );
+  const named = footer.getByRole("button", { name: looseNameRe("确定") });
+  const n = await named.filter({ visible: true }).count().catch(() => 0);
+  if (n !== 1) return false;
+  await named
+    .filter({ visible: true })
+    .click({ timeout: 2_000 })
+    .catch(() => undefined);
+  return true;
+}
+
+function normalizeInputClock(raw: string): string {
+  return raw.replace(/\//g, "-").replace(/\s+/g, " ").trim();
+}
+
 async function pickIsoDate(
   page: Page,
   input: Locator,
   iso: string,
+  time?: string,
 ): Promise<DomAttempt> {
-  const already = await input.inputValue().catch(() => "");
-  if (already.replace(/\//g, "-").slice(0, 10) === iso) return "ok";
+  const already = normalizeInputClock(await input.inputValue().catch(() => ""));
+  if (!time && already.slice(0, 10) === iso) return "ok";
+  if (time && already === `${iso} ${time}`) return "ok";
 
   await input.click({ timeout: 3_000 });
   await visiblePickerDropdowns(page)
@@ -1766,6 +2953,10 @@ async function pickIsoDate(
     }
     if (cell === "miss") continue;
     await cell.click({ timeout: 3_000 });
+    if (!time) return "ok";
+    const timeAttempt = await pickTimeOnPanel(panel, time);
+    if (timeAttempt !== "ok") return timeAttempt;
+    if (!(await clickPickerOk(panel))) return "miss";
     return "ok";
   }
   return sawAmbiguous ? "ambiguous" : "miss";
@@ -1805,37 +2996,45 @@ async function resolvePicker(
   return { shell, inputs };
 }
 
-/** Single DatePicker: one ISO date, one visible input. */
+/** Single DatePicker / DateTime: one visible input. */
 export async function tryDateFill(
   page: Page,
   field: string,
   date: string,
+  time?: string,
 ): Promise<DomAttempt> {
   const found = await resolvePicker(page, field);
   if (found === "miss") return "miss";
   // A range widget (开始/结束) is not a single DatePicker.
   if (found.inputs.length !== 1) return "miss";
-  const attempt = await pickIsoDate(page, found.inputs[0]!, date);
+  const attempt = await pickIsoDate(page, found.inputs[0]!, date, time);
   await collapsePicker(page, found.shell);
   return attempt;
 }
 
-/** RangePicker: start + end ISO dates, two visible inputs. */
+/** RangePicker: start + end ISO dates (optional clocks), two visible inputs. */
 export async function tryDateRangeFill(
   page: Page,
   field: string,
   start: string,
   end: string,
+  startTime?: string,
+  endTime?: string,
 ): Promise<DomAttempt> {
   const found = await resolvePicker(page, field);
   if (found === "miss") return "miss";
   if (found.inputs.length < 2) return "miss";
-  const first = await pickIsoDate(page, found.inputs[0]!, start);
+  const first = await pickIsoDate(
+    page,
+    found.inputs[0]!,
+    start,
+    startTime,
+  );
   if (first !== "ok") {
     await collapsePicker(page, found.shell);
     return first;
   }
-  const second = await pickIsoDate(page, found.inputs[1]!, end);
+  const second = await pickIsoDate(page, found.inputs[1]!, end, endTime);
   await collapsePicker(page, found.shell);
   return second;
 }

@@ -5,11 +5,10 @@ import { parseDropdownAct, quotedParts } from "./dropdown-act.js";
 import {
   formatAssertDomPlain,
   normalizeLabelText,
-  parseDialogFieldsAssert,
-  parseFieldErrorAsserts,
   promoteFieldStateAsserts,
   promoteQuotedClicks,
 } from "./field-state.js";
+import { formatWaitSleep, parseWaitSleep } from "./wait-act.js";
 
 export type CaseFormStepKind = "step" | "scroll";
 
@@ -408,8 +407,7 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
     ...form,
     steps: form.steps.map((s) => ({ ...s })),
   };
-  promoteQuotedClicks(working);
-  promoteFieldStateAsserts(working);
+  // 保存不轻量改写：不补引号、不把期望拆成 assertDom 另一步。
 
   const name = working.name.trim() || working.slug.trim() || "未命名用例";
   const slug = working.slug.trim() || suggestSlug(name);
@@ -445,25 +443,7 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
 
     const action = row.action.trim();
     const expected = row.expected.trim();
-    const errorFields = parseFieldErrorAsserts(expected);
-    if (errorFields?.length && !/^DOM断言/i.test(action)) {
-      if (action) steps.push({ act: action });
-      steps.push({ assertDom: { fields: errorFields } });
-      continue;
-    }
-    const dialog = parseDialogFieldsAssert(expected);
-    if (dialog && !/^DOM断言/i.test(action)) {
-      if (action) steps.push({ act: action });
-      steps.push({
-        assertDom: {
-          ...(dialog.scope ? { scope: dialog.scope } : {}),
-          mustShow: dialog.fields.map((f) => f.name),
-          fields: dialog.fields,
-        },
-      });
-      continue;
-    }
-    // Round-trip assertDom encoded as form step
+    // Round-trip leftover encoded assertDom (act: DOM断言 …)
     if (/^DOM断言/i.test(action) || action.toLowerCase().startsWith("assertdom")) {
       const scopeMatch = action.match(/scope\s*=\s*([^\s；;]+)/i);
       const fieldMatch = action.match(/field\s*=\s*([^\s；;]+)/i);
@@ -503,6 +483,12 @@ export function formToCaseYaml(form: CaseFormModel): CaseYaml {
       }
     }
     const emptyExp = isEmptyExpected(expected);
+    const wait = parseWaitSleep(action);
+    if (wait) {
+      steps.push({ wait: { ms: wait.ms } });
+      if (!emptyExp) steps.push({ assert: expected });
+      continue;
+    }
 
     if (!action && emptyExp) continue;
 
@@ -579,14 +565,23 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
       continue;
     }
     if ("assertDom" in step) {
-      flushActOnly();
       const plain = formatAssertDomPlain(step.assertDom);
-      steps.push({
-        key: newKey(),
-        kind: "step",
-        action: plain.action,
-        expected: plain.expected,
-      });
+      if (pendingAct !== null) {
+        steps.push({
+          key: newKey(),
+          kind: "step",
+          action: pendingAct,
+          expected: plain.expected,
+        });
+        pendingAct = null;
+      } else {
+        steps.push({
+          key: newKey(),
+          kind: "step",
+          action: plain.action,
+          expected: plain.expected,
+        });
+      }
       continue;
     }
     if ("input" in step) {
@@ -601,13 +596,12 @@ export function caseYamlToForm(caseYaml: CaseYaml): CaseFormModel {
     }
     if ("wait" in step) {
       flushActOnly();
-      const w =
+      pendingAct =
         typeof step.wait === "string"
           ? step.wait
           : step.wait.for
             ? `等待：${step.wait.for}`
-            : `等待 ${step.wait.ms ?? 0}ms`;
-      steps.push({ key: newKey(), kind: "step", action: w, expected: "" });
+            : formatWaitSleep(step.wait.ms ?? 0);
       continue;
     }
     if ("query" in step) {

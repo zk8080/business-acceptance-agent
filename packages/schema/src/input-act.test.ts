@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  isFilterSearchField,
   isSearchInputField,
   isSearchSubmitRef,
   parseInputAct,
+  rewriteOralFilterSearch,
 } from "./input-act.js";
 import { parseDateAct } from "./date-act.js";
 import { parseDropdownAct } from "./dropdown-act.js";
@@ -52,6 +54,35 @@ describe("parseInputAct", () => {
     });
     expect(isSearchInputField("搜索框")).toBe(true);
     expect(isSearchInputField("名称")).toBe(false);
+  });
+
+  it("parses 筛选项搜索 inside the column-filter panel", () => {
+    expect(parseInputAct("将「筛选项搜索」输入为「A10」")).toEqual({
+      field: "筛选项搜索",
+      text: "A10",
+    });
+    expect(parseInputAct("将「在筛选项中搜索」输入为「A10」")).toEqual({
+      field: "在筛选项中搜索",
+      text: "A10",
+    });
+    expect(parseInputAct("在「在筛选项中搜索」输入「A10」")).toEqual({
+      field: "在筛选项中搜索",
+      text: "A10",
+    });
+    expect(parseInputAct("在筛选项中搜索「A10」")).toEqual({
+      field: "筛选项搜索",
+      text: "A10",
+    });
+    expect(parseInputAct("将「筛选项搜索」清空")).toEqual({
+      field: "筛选项搜索",
+      text: "",
+    });
+    expect(isFilterSearchField("筛选项搜索")).toBe(true);
+    expect(isFilterSearchField("在筛选项中搜索")).toBe(true);
+    expect(isFilterSearchField("搜索框")).toBe(false);
+    expect(rewriteOralFilterSearch("在「在筛选项中搜索」输入「A10」")).toBe(
+      "将「筛选项搜索」输入为「A10」",
+    );
   });
 
   it("treats 搜索图标 / 搜索按钮 as the search submit control", () => {

@@ -25,6 +25,36 @@ describe("parseListFilterAssert", () => {
     expect(parseListFilterAssert("分页在第 1 页")).toEqual({ page: 1 });
   });
 
+  it("parses 均为 as an exact set of at least two values", () => {
+    expect(
+      parseListFilterAssert("列表「导出类型」均为「周度存档」或「月度存档」"),
+    ).toEqual({
+      inSet: {
+        column: "导出类型",
+        values: ["周度存档", "月度存档"],
+      },
+    });
+    expect(
+      parseListFilterAssert(
+        "列表「导出类型」均为「周度存档」或「月度存档」；分页在第 1 页",
+      ),
+    ).toEqual({
+      inSet: {
+        column: "导出类型",
+        values: ["周度存档", "月度存档"],
+      },
+      page: 1,
+    });
+    expect(
+      parseListFilterAssert("列表「导出类型」均为「周度存档」"),
+    ).toBeNull();
+    expect(
+      parseListFilterAssert(
+        "列表「导出类型」均含「周度存档」；列表「导出类型」均为「周度存档」或「月度存档」",
+      ),
+    ).toBeNull();
+  });
+
   it("parses combined 均含 plus page", () => {
     expect(
       parseListFilterAssert(

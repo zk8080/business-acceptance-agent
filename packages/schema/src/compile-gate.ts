@@ -24,15 +24,19 @@ export function vetoNonCanonicalDate(
   step: CaseFormStep,
 ): CompileKeepGreyReason | null {
   const action = (step.action ?? "").trim();
-  if (
-    (hasTimeOfDay(action) || /(?:按)?[周月]/.test(action)) &&
-    /填|日期|开始填|结束填/.test(action)
-  ) {
+  if (/(?:按)?[周月]/.test(action) && /填|日期|开始填|结束填/.test(action)) {
     return "datetime";
   }
   const parsed = parseDateAct(action);
   if (parsed?.kind === "single" && isRangeDateField(parsed.field)) {
     return "range_as_single";
+  }
+  if (
+    !parsed &&
+    hasTimeOfDay(action) &&
+    /填|日期|开始填|结束填/.test(action)
+  ) {
+    return "datetime";
   }
   return null;
 }

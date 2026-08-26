@@ -52,14 +52,20 @@
 | `「名称」、「导出类型」必填；「描述」选填`（可前缀 `「新增」弹窗：`）认 label `*-form-item-required`，找不到/星号不符抛错，不回退 VL。口语「弹出…字段为」只轻量收成这句，不进目录 | 用视觉模型对截图数星号；把打开时的必填星号写成「校验失败」；把整段口语焊进 parse* |
 | `弹窗关闭，提示「新增成功」` 等遮罩卸掉 + message，点保存后不要立刻截图 | 保存成功立刻 `aiAssert`（弹窗还开着）；把「能保存成功」当弹窗关闭 |
 | `列表第一行「任务列表」为 0`：关键词是「列表第一行」，先等弹窗关再按表头读第一行 | 对截图猜第几行；用「新增成功」当路由去等弹窗 |
+| `「名称」为「自动化测试-月度」的「任务列表」加 1`：列值定位唯一行再读单元格；加 N 对比点击该行前记下的数字 | 写成表单 `「名称」为「…」`（会去找 form-item）；对截图猜加了几 |
 | 搜索框 `将「搜索框」输入为「文案」` 走列表 Input.Search / placeholder「请输入」，**只填不提交**。提交写 `点击「搜索图标」`（点 `*-input-search-button` 或外壳里的放大镜；没有按钮才回车） | 按 form-item label「搜索框」找；按字面找按钮文案「搜索图标」；把回车焊进「输入为」 |
 | 搜索结果 `列表「名称」均含「关键字」`；清空后再搜 `列表「名称」不只含「关键字」`；`分页在第 1 页`。按表头读可见行 | 写「恢复全量列表」「该关键字」让视觉模型猜；编造「共 N 条」；对截图数行 |
+| 表头漏斗 `点击「导出类型」列筛选`：按列名找唯一 `*-table-filter-trigger`。已开=面板里看得见勾选/确定，不是漏斗变蓝。确定/重置后等面板卸掉。面板里 `勾选` / `点击「确定」` / `点击「重置」` 走现句 | `点击「漏斗图标」`（没字、多列都会有）；`将「导出类型」选择为`（那是表单 Select）；把筛过的蓝漏斗当成面板还开着 |
+| 漏斗里搜选项 `将「筛选项搜索」输入为「A10」`（也认 `在「在筛选项中搜索」输入「A10」`）：填面板里 placeholder「在筛选项中搜索」，**只填不回车** | `将「搜索框」输入为`（那是列表顶栏 Input.Search）；面板没开还往里填 |
+| 列多选为或 `列表「导出类型」均为「周度存档」或「月度存档」`：可见行精确落在集合里 | 用 `均含` 塞两种值；对截图数「同时显示」；漏斗变蓝变灰 |
+| 列值行操作 `点击「名称」为「自动化测试-周度」的「删除」`：唯一列 + 单元格精确等于值的唯一行，再点该行操作（有「操作」列则只在该列找）。无文本图标认 Tooltip / aria-label / title。固定列克隆按 `data-row-key` 合并，优先点 `*-cell-fix-right`。找不到或真·重名抛错 | `点击「删除」`（每行都有）；`点击列表第一行「删除」`（`.first()`）；把固定列的克隆行当成两行 |
+| 空等 `等待 2 秒`（或 `等待 500 毫秒`）sleep，不打视觉 | `等待刷新` / `等待一会儿`（没数字） |
 | checkbox 先找 `label.susar-checkbox-wrapper` | `[class*='-checkbox-wrapper']` |
 | 读 label / option 用 `evaluate()` | `innerText()`（布局动画时默认等稳定 30s × N） |
 | 滚动只改已解析容器的 `scrollTop` / `scrollLeft` | 裸 `scrollIntoViewIfNeeded`（会带动整页） |
 | `hasText` 用整段边界（`A1` 不得命中 `A10`） | 子串模糊点选项 |
 | `visibleCount === 1` 才点 | `locator.count()` 当可见数；多壳时不要自己排 z-index |
-| 单日 `将「报告日期」填 YYYY-MM-DD`；区间 `开始填 …、结束填 …`。点 `*-picker-cell-in-view[title=…]` | 把单日句塞进 RangePicker；`fill` readonly 日期 input；Esc/Enter 关日历（会关 Modal 或误保存）；TimePicker / 日期时间（未做） |
+| 单日 `将「报告日期」填 YYYY-MM-DD`；日期时间 `将「开始时间」填 YYYY-MM-DD HH:mm:ss`（时:分:秒）；区间 `开始填 …、结束填 …`。点 `*-picker-cell-in-view[title=…]`，有时刻再点时分秒列 + 面板「确定」 | 把单日句塞进 RangePicker；`fill` readonly 日期 input；Esc/Enter 关日历（会关 Modal 或误保存）；丢掉时刻收成单日；仅时分的 TimePicker / 周月（未做） |
 | 普通输入 `将「名称」输入为「文案」`；清空 `将「描述」清空`。form-item 根上可编辑 input/textarea | 用日期的「填」写文本；`fill` Select search / readonly picker；找不到回退 `aiInput` |
 | `locator.evaluate(fn, arg, { timeout })` 超时在**第三参** | `evaluate(fn, { timeout: 800 })`（第二参是 arg，默认仍 30s；化合物选完后「生成任务的项目」会卡数分钟） |
 
@@ -71,8 +77,8 @@
 
 | 意图 | 位置 |
 |------|------|
-| 句式能不能走 PW | `packages/schema`：`dropdown-act.ts` / `checkbox-act.ts` / `date-act.ts` / `input-act.ts` / `list-assert.ts` / `field-state.ts` / `plain-case.ts` |
-| 点击 / 筛选 / 收起 / 滚动 / 日期点格 / 普通输入 / 搜索图标 / 列表列 | `packages/drivers/src/ui/locators.ts` |
+| 句式能不能走 PW | `packages/schema`：`dropdown-act.ts` / `checkbox-act.ts` / `date-act.ts` / `input-act.ts` / `column-filter-act.ts` / `row-action-act.ts` / `row-cell-assert.ts` / `list-assert.ts` / `field-state.ts` / `plain-case.ts` |
+| 点击 / 筛选 / 收起 / 滚动 / 日期点格 / 普通输入 / 搜索图标 / 列漏斗 / 列值行操作 / 列值单元格 / 列表列 | `packages/drivers/src/ui/locators.ts` |
 | 字段断言、label、可见性、必填红框 class | `packages/drivers/src/ui/dom-assert.ts` |
 | 步路由（PW → 抛错或 VL） | `packages/drivers/src/ui/midscene-ui-driver.ts` |
 | 绿/灰预览（将走 PW / VL） | `previewFormStep`（`field-state.ts`）+ `apps/web` `AssetsPage`。卡片有操作+期望时，两边都能走 DOM 才标绿；一边 PW 一边 VL 标「操作 Playwright · 期望视觉」，不要当成点击也走了视觉 |

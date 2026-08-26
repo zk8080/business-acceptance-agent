@@ -75,18 +75,45 @@ export {
   parseListFilterAssert,
   rewriteOralListFilter,
   type ListColumnContains,
+  type ListColumnInSet,
   type ListFilterAssert,
 } from "./list-assert.js";
+export {
+  parseColumnFilterAct,
+  rewriteOralColumnFilter,
+  type ColumnFilterAct,
+} from "./column-filter-act.js";
+export {
+  parseRowActionClick,
+  rewriteOralRowAction,
+  formatRowActionClick,
+  type RowActionClick,
+} from "./row-action-act.js";
+export {
+  parseRowCellAssert,
+  rewriteOralRowCellAssert,
+  formatRowCellAssert,
+  type RowCellAssert,
+} from "./row-cell-assert.js";
+export {
+  parseWaitSleep,
+  formatWaitSleep,
+  WAIT_SLEEP_MS_CAP,
+  type WaitSleepAct,
+} from "./wait-act.js";
 export { parseDropdownAct, type DropdownAct } from "./dropdown-act.js";
 export { parseCheckboxAct, type CheckboxAct } from "./checkbox-act.js";
 export {
   parseInputAct,
   isSearchInputField,
   isSearchSubmitRef,
+  isFilterSearchField,
+  rewriteOralFilterSearch,
   type InputAct,
 } from "./input-act.js";
 export {
   hasTimeOfDay,
+  normalizeClock,
   parseDateAct,
   parseDateRangeAct,
   type DateAct,

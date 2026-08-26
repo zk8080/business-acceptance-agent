@@ -119,6 +119,8 @@ const ACT_CORPUS: Array<{
   { n: 18, input: "点击「显示」", tryDom: true, ref: "显示" },
   { n: 19, input: "点击「更多字段」", tryDom: true, ref: "更多字段" },
   { n: 20, input: "点击「搜索图标」", tryDom: true, ref: "搜索图标" },
+  { n: 21, input: "点击「导出类型」列筛选", tryDom: false },
+  { n: 22, input: "点击「漏斗图标」", tryDom: true, ref: "漏斗图标" },
 ];
 
 describe("looseNameRe / literalClickInstruction", () => {
@@ -200,6 +202,9 @@ describe("routeAssert / routeWaitFor visibility and URL corpus", () => {
         disabled: true,
       },
     });
+    expect(
+      routeAssert("「名称」为「自动化测试-月度」的任务列表数字加1").tryDom,
+    ).toBe(false);
   });
 
   it("URL sentences and bare paths are pw", () => {

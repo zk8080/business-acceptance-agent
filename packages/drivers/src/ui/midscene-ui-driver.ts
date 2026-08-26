@@ -26,7 +26,12 @@ import {
   parseFieldStateAssert,
   parseInputAct,
   parseListFilterAssert,
+  parseColumnFilterAct,
+  parseRowActionClick,
+  parseRowCellAssert,
+  parseWaitSleep,
   isSearchSubmitRef,
+  isFilterSearchField,
 } from "@baa/schema";
 import { runAssertDom } from "./dom-assert.js";
 import { STAGE_DEFAULT } from "./exec-policy.js";
@@ -43,6 +48,8 @@ import {
   tryDateFill,
   tryDateRangeFill,
   tryCheckboxCheck,
+  tryColumnFilterClick,
+  tryRowActionClick,
   tryQuotedClick,
   tryUrlWait,
   tryVisibilityWait,
@@ -50,6 +57,7 @@ import {
   waitModalOverlayGone,
   waitToastVisible,
   assertFirstRowCell,
+  assertKeyedRowCell,
   assertListFilter,
 } from "./locators.js";
 import {
@@ -108,7 +116,13 @@ export class MidsceneUiDriver implements UiDriver {
   private previousRunDir: string | undefined;
   private reportPath: string | null = null;
   private lastExec: UiStepExecMeta | null = null;
+  /** Pre-click cells for 「列」为「值」的「任务列表」加 N. */
+  private rowCellSnapshots = new Map<string, Record<string, string>>();
   private readonly options: MidsceneUiDriverOptions;
+
+  private rowSnapshotKey(column: string, value: string): string {
+    return `${column.replace(/\s+/g, "")}\0${value.replace(/\s+/g, "")}`;
+  }
 
   constructor(options: MidsceneUiDriverOptions) {
     this.options = options;
@@ -132,6 +146,18 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAct",
     };
     try {
+      const sleep = parseWaitSleep(instruction);
+      if (sleep) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "wait-ms",
+        };
+        await new Promise((r) =>
+          setTimeout(r, Math.min(sleep.ms, WAIT_MS_CAP)),
+        );
+        return;
+      }
       const encoded = parseDomAssertAct(instruction);
       if (encoded) {
         exec = { backend: "playwright", modelCalls: 0, strategy: "assertDom" };
@@ -178,6 +204,21 @@ export class MidsceneUiDriver implements UiDriver {
       strategy: "aiAssert",
     };
     try {
+      const rowCell = parseRowCellAssert(params.instruction);
+      if (rowCell) {
+        exec = {
+          backend: "playwright",
+          modelCalls: 0,
+          strategy: "row-cell",
+        };
+        const page = this.requirePage();
+        await waitModalClosed(page);
+        const baseline = this.rowCellSnapshots.get(
+          this.rowSnapshotKey(rowCell.column, rowCell.value),
+        );
+        await assertKeyedRowCell(page, rowCell, baseline);
+        return;
+      }
       const field = parseFieldStateAssert(params.instruction);
       if (field?.name) {
         exec = {
@@ -226,6 +267,19 @@ export class MidsceneUiDriver implements UiDriver {
               strategy: "first-row",
             };
             await assertFirstRowCell(page, row.column, row.value);
+            return;
+          }
+          const cell = parseRowCellAssert(dismiss.remainder);
+          if (cell) {
+            exec = {
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "row-cell",
+            };
+            const baseline = this.rowCellSnapshots.get(
+              this.rowSnapshotKey(cell.column, cell.value),
+            );
+            await assertKeyedRowCell(page, cell, baseline);
             return;
           }
           exec = {
@@ -568,18 +622,28 @@ export class MidsceneUiDriver implements UiDriver {
           ? `匹配到多个勾选项「${failed}」，未猜测`
           : `未找到勾选项「${failed}」`;
       throw new Error(
-        `${why}。多个选项写成「勾选「邮件」和「递交信」」或拆成多步；不要写「至少两个」。`,
+        `${why}。多个选项写成「勾选「邮件」和「递交信」」或拆成多步；不要写「至少两个」。` +
+          `表头漏斗里的勾选要先「点击「导出类型」列筛选」打开面板。`,
       );
     }
 
     const dates = parseDateAct(instruction);
     if (dates) {
       let attempt: "ok" | "miss" | "ambiguous" = "miss";
-      const strategy = dates.kind === "range" ? "date-range" : "date-picker";
+      const withTime =
+        dates.kind === "range" ? Boolean(dates.startTime) : Boolean(dates.time);
+      const strategy =
+        dates.kind === "range"
+          ? withTime
+            ? "date-time-range"
+            : "date-range"
+          : withTime
+            ? "date-time"
+            : "date-picker";
       const names =
         dates.kind === "range"
-          ? `${dates.start} / ${dates.end}`
-          : dates.date;
+          ? `${dates.start}${dates.startTime ? ` ${dates.startTime}` : ""} / ${dates.end}${dates.endTime ? ` ${dates.endTime}` : ""}`
+          : `${dates.date}${dates.time ? ` ${dates.time}` : ""}`;
       try {
         attempt =
           dates.kind === "range"
@@ -588,8 +652,15 @@ export class MidsceneUiDriver implements UiDriver {
                 dates.field,
                 dates.start,
                 dates.end,
+                dates.startTime,
+                dates.endTime,
               )
-            : await tryDateFill(this.requirePage(), dates.field, dates.date);
+            : await tryDateFill(
+                this.requirePage(),
+                dates.field,
+                dates.date,
+                dates.time,
+              );
         if (attempt === "ok") {
           return {
             backend: "playwright",
@@ -610,7 +681,7 @@ export class MidsceneUiDriver implements UiDriver {
           ? `匹配到多个日期格（${names}），未猜测`
           : `未找到日期字段「${dates.field}」或日历格 ${names}`;
       throw new Error(
-        `${why}。单日写成「将「报告日期」填 2026-07-01」，区间写成「将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10」；找不到或重名不会回退视觉模型。`,
+        `${why}。单日写成「将「报告日期」填 2026-07-01」，日期时间写成「将「开始时间」填 2026-08-24 10:00:00」，区间写成「将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10」；点日历格和时分秒列，面板里点确定，不用 Esc/Enter。找不到或重名不会回退视觉模型。`,
       );
     }
 
@@ -643,8 +714,92 @@ export class MidsceneUiDriver implements UiDriver {
         attempt === "ambiguous"
           ? `匹配到多个「${typed.field}」输入框，未猜测`
           : `未找到可编辑的「${typed.field}」输入框（下拉/日期请用选择为或填 YYYY-MM-DD）`;
+      if (isFilterSearchField(typed.field)) {
+        throw new Error(
+          `${why}。写成「将「筛选项搜索」输入为「A10」」会填漏斗面板里的「在筛选项中搜索」，` +
+            `不要用「将「搜索框」输入为」（那是列表顶栏）；先「点击「化合物」列筛选」打开面板。` +
+            `只填不回车。找不到或重名不会回退视觉模型。`,
+        );
+      }
       throw new Error(
         `${why}。写成「将「名称」输入为「文案」」、「将「搜索框」输入为「文案」」或「将「描述」清空」；找不到或重名不会回退视觉模型。`,
+      );
+    }
+
+    const colFilter = parseColumnFilterAct(instruction);
+    if (colFilter) {
+      let attempt: "ok" | "miss" | "ambiguous" = "miss";
+      try {
+        attempt = await tryColumnFilterClick(
+          this.requirePage(),
+          colFilter.column,
+        );
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "column-filter",
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = "column-filter";
+      exec.fallbackReason =
+        attempt === "ambiguous" ? "ambiguous-locator" : "locator-miss";
+      const why =
+        attempt === "ambiguous"
+          ? `匹配到多个「${colFilter.column}」列筛选，未猜测`
+          : `未找到「${colFilter.column}」列头的漏斗`;
+      throw new Error(
+        `${why}。写成「点击「导出类型」列筛选」会按列头找漏斗触发器，` +
+          `不是按字面点「漏斗图标」；找不到或重名不会回退视觉模型。`,
+      );
+    }
+
+    const rowAct = parseRowActionClick(instruction);
+    if (rowAct) {
+      let attempt: Awaited<ReturnType<typeof tryRowActionClick>> = "miss";
+      try {
+        attempt = await tryRowActionClick(this.requirePage(), rowAct, {
+          onRowCells: (cells) => {
+            this.rowCellSnapshots.set(
+              this.rowSnapshotKey(rowAct.column, rowAct.value),
+              cells,
+            );
+          },
+        });
+        if (attempt === "ok") {
+          return {
+            backend: "playwright",
+            modelCalls: 0,
+            strategy: "row-action",
+          };
+        }
+      } catch {
+        attempt = "miss";
+      }
+      const amb =
+        attempt === "ambiguous" ||
+        attempt === "ambiguous-rows" ||
+        attempt === "ambiguous-action";
+      exec.backend = "playwright";
+      exec.modelCalls = 0;
+      exec.strategy = "row-action";
+      exec.fallbackReason = amb ? "ambiguous-locator" : "locator-miss";
+      const why =
+        attempt === "ambiguous-action"
+          ? `该行匹配到多个「${rowAct.action}」，未猜测`
+          : amb
+            ? `匹配到多行「${rowAct.column}」为「${rowAct.value}」，未猜测`
+            : `未找到「${rowAct.column}」为「${rowAct.value}」的行或其「${rowAct.action}」`;
+      throw new Error(
+        `${why}。写成「点击「名称」为「自动化测试-周度」的「删除」」` +
+          `会按列值定位唯一行再点操作（无文本图标认 Tooltip / aria-label / title）；` +
+          `固定列的克隆行会合并，不要写「点击「删除」」或「点击列表第一行「删除」」。` +
+          `找不到或重名不会回退视觉模型。`,
       );
     }
 
@@ -676,6 +831,19 @@ export class MidsceneUiDriver implements UiDriver {
       throw new Error(
         `${why}。写成「点击「搜索图标」」会点列表 Input.Search 的按钮或图标；` +
           `「将「搜索框」输入为「文案」」只填不提交。找不到或重名不会回退视觉模型。`,
+      );
+    }
+    if (/漏斗/.test(routed.ref)) {
+      throw new Error(
+        `${why}。列头漏斗写成「点击「导出类型」列筛选」（带列名），` +
+          `不要写「点击「漏斗图标」」；找不到或重名不会回退视觉模型。`,
+      );
+    }
+    if (/^(删除|编辑|下载|查看|详情)$/.test(routed.ref.replace(/\s+/g, ""))) {
+      throw new Error(
+        `${why}。表格操作列写成「点击「名称」为「自动化测试-周度」的「删除」」` +
+          `（列值定位唯一行）；不要写「点击「${routed.ref}」」或「点击列表第一行「${routed.ref}」」。` +
+          `找不到或重名不会回退视觉模型。`,
       );
     }
     throw new Error(

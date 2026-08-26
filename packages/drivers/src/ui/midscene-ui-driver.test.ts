@@ -427,6 +427,22 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
     });
   });
 
+  it("act 等待 N 毫秒 sleeps and does not call aiAct", async () => {
+    const aiAct = vi.fn(async () => undefined);
+    const ui = new TestDriver(
+      stubAgent({ aiAct }),
+      fakePage(),
+      "playwright_first",
+    );
+    await ui.act("等待 1 毫秒");
+    expect(aiAct).not.toHaveBeenCalled();
+    expect(ui.getLastExec()).toEqual({
+      backend: "playwright",
+      modelCalls: 0,
+      strategy: "wait-ms",
+    });
+  });
+
   it("quoted click miss does not fall back to aiAct", async () => {
     vi.spyOn(locators, "tryQuotedClick").mockResolvedValue("miss");
     const aiAct = vi.fn(async () => undefined);
@@ -441,6 +457,28 @@ describe("MidsceneUiDriver act/input/assert/wait routing", () => {
       backend: "playwright",
       modelCalls: 0,
       strategy: "quoted-click",
+      fallbackReason: "locator-miss",
+    });
+  });
+
+  it("row-action click miss does not fall back to aiAct", async () => {
+    vi.spyOn(locators, "tryRowActionClick").mockResolvedValue("miss");
+    const tryClick = vi.spyOn(locators, "tryQuotedClick");
+    const aiAct = vi.fn(async () => undefined);
+    const ui = new TestDriver(
+      stubAgent({ aiAct }),
+      fakePage(),
+      "playwright_first",
+    );
+    await expect(
+      ui.act("点击「名称」为「自动化测试-周度」的「删除」"),
+    ).rejects.toThrow(/未找到「名称」为「自动化测试-周度」的行/);
+    expect(tryClick).not.toHaveBeenCalled();
+    expect(aiAct).not.toHaveBeenCalled();
+    expect(ui.getLastExec()).toEqual({
+      backend: "playwright",
+      modelCalls: 0,
+      strategy: "row-action",
       fallbackReason: "locator-miss",
     });
   });
@@ -1790,6 +1828,137 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "DateTime picker clicks date + time columns + 确定, modelCalls=0",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog" aria-label="新增导出任务">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>开始时间</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker">
+                   <div class="susar-picker-input">
+                     <input id="start" readonly placeholder="请选择日期时间" />
+                   </div>
+                 </div>
+               </div>
+             </div>
+             <button type="button" id="page-ok">确定</button>
+           </div>
+           <div class="susar-picker-dropdown" id="dd" style="display:none">
+             <div class="susar-picker-datetime-panel">
+               <table><tbody><tr id="cells"></tr></tbody></table>
+               <div class="susar-picker-time-panel">
+                 <ul class="susar-picker-time-panel-column" id="hours" style="height:80px;overflow:auto"></ul>
+                 <ul class="susar-picker-time-panel-column" id="mins" style="height:80px;overflow:auto"></ul>
+                 <ul class="susar-picker-time-panel-column" id="secs" style="height:80px;overflow:auto"></ul>
+               </div>
+             </div>
+             <div class="susar-picker-footer">
+               <span class="susar-picker-ok"><button type="button" id="ok">确 定</button></span>
+             </div>
+           </div>
+           <script>
+             window.__pageOk = 0;
+             let pickedDate = '';
+             let hh = '', mm = '', ss = '';
+             const pad = (n) => String(n).padStart(2, '0');
+             const fillCol = (id, max) => {
+               const ul = document.getElementById(id);
+               ul.innerHTML = '';
+               for (let i = 0; i <= max; i++) {
+                 const li = document.createElement('li');
+                 li.textContent = pad(i);
+                 li.style.height = '24px';
+                 li.addEventListener('click', () => {
+                   if (id === 'hours') hh = pad(i);
+                   if (id === 'mins') mm = pad(i);
+                   if (id === 'secs') ss = pad(i);
+                 });
+                 ul.appendChild(li);
+               }
+             };
+             fillCol('hours', 23);
+             fillCol('mins', 59);
+             fillCol('secs', 59);
+             document.getElementById('cells').innerHTML =
+               '<td class="susar-picker-cell susar-picker-cell-in-view" title="2026-08-24">24</td>';
+             document.getElementById('start').onclick = () => {
+               document.getElementById('dd').style.display = 'block';
+             };
+             document.getElementById('cells').addEventListener('click', (e) => {
+               const td = e.target.closest('td');
+               if (td && td.getAttribute('title')) pickedDate = td.getAttribute('title');
+             });
+             document.getElementById('ok').onclick = () => {
+               if (pickedDate && hh && mm && ss) {
+                 document.getElementById('start').value = pickedDate + ' ' + hh + ':' + mm + ':' + ss;
+                 document.getElementById('dd').style.display = 'none';
+               }
+             };
+             document.getElementById('page-ok').onclick = () => { window.__pageOk += 1; };
+           </script>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("将「开始时间」填 2026-08-24 10:00:00");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()).toEqual({
+              backend: "playwright",
+              modelCalls: 0,
+              strategy: "date-time",
+            });
+            expect(await page.locator("#start").inputValue()).toBe(
+              "2026-08-24 10:00:00",
+            );
+            expect(await page.evaluate("window.__pageOk")).toBe(0);
+            expect(await page.getByRole("dialog").count()).toBe(1);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "DateTime miss does not fall back to aiAct",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div role="dialog">
+             <div class="susar-form-item">
+               <div class="susar-form-item-label"><label>开始时间</label></div>
+               <div class="susar-form-item-control">
+                 <div class="susar-picker">
+                   <div class="susar-picker-input">
+                     <input readonly placeholder="请选择日期时间" />
+                   </div>
+                 </div>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act("将「开始时间」填 2026-08-24 10:00:00"),
+            ).rejects.toThrow(/不会回退视觉模型/);
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("date-time");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "single DatePicker miss does not fall back to aiAct",
       async () => {
         await withHtml(
@@ -2183,6 +2352,350 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
     );
 
     it(
+      "act 点击「导出类型」列筛选 clicks the column trigger, not 漏斗图标 text",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">名称</span>
+                       </th>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">导出类型</span>
+                         <span role="button" class="susar-table-filter-trigger" id="type-filter" title="筛选" style="display:inline-block;width:16px;height:16px"></span>
+                       </th>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">化合物</span>
+                         <span role="button" class="susar-table-filter-trigger" id="compound-filter" title="筛选" style="display:inline-block;width:16px;height:16px"></span>
+                       </th>
+                     </tr>
+                   </thead>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row">
+                       <td>自动化测试-周度</td>
+                       <td>周度存档</td>
+                       <td>A1</td>
+                     </tr>
+                     <tr class="susar-table-row">
+                       <td>自动化测试-月度</td>
+                       <td>月度存档</td>
+                       <td>A10</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>
+           <div class="susar-dropdown">
+             <div class="susar-table-filter-dropdown" id="filter-panel" style="display:none;position:relative;z-index:20;padding:8px;background:#fff">
+               <label class="susar-checkbox-wrapper">
+                 <input type="checkbox" />周度存档
+               </label>
+               <label class="susar-checkbox-wrapper">
+                 <input type="checkbox" />月度存档
+               </label>
+               <div class="susar-table-filter-dropdown-btns">
+                 <button type="button" id="reset-btn">重置</button>
+                 <button type="button" id="ok-btn">确定</button>
+               </div>
+             </div>
+           </div>
+           <button type="button" id="page-ok">确定</button>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__type = 0;
+              window.__compound = 0;
+              window.__ok = 0;
+              window.__pageOk = 0;
+              const trigger = document.getElementById("type-filter");
+              const panel = document.getElementById("filter-panel");
+              trigger?.addEventListener("click", () => {
+                window.__type += 1;
+                trigger.classList.add("susar-dropdown-open");
+                trigger.setAttribute("aria-expanded", "true");
+                if (panel) panel.style.display = "block";
+              });
+              document.getElementById("compound-filter")?.addEventListener("click", () => {
+                window.__compound += 1;
+              });
+              document.getElementById("ok-btn")?.addEventListener("click", () => {
+                window.__ok += 1;
+                trigger?.classList.remove("susar-dropdown-open");
+                trigger?.setAttribute("aria-expanded", "false");
+                if (panel) panel.style.display = "none";
+              });
+              document.getElementById("page-ok")?.addEventListener("click", () => {
+                window.__pageOk += 1;
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「导出类型」列筛选");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("column-filter");
+            expect(await page.evaluate("window.__type")).toBe(1);
+            expect(await page.evaluate("window.__compound")).toBe(0);
+            await ui.act("点击「导出类型」列筛选");
+            expect(await page.evaluate("window.__type")).toBe(1);
+            await ui.act("勾选「周度存档」");
+            expect(ui.getLastExec()?.strategy).toBe("checkbox");
+            await ui.act("点击「确定」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.evaluate("window.__ok")).toBe(1);
+            expect(await page.evaluate("window.__pageOk")).toBe(0);
+            await ui.act("点击「导出类型」列筛选");
+            expect(await page.evaluate("window.__type")).toBe(2);
+            await ui.act("勾选「月度存档」");
+            expect(ui.getLastExec()?.strategy).toBe("checkbox");
+            await expect(ui.act("点击「漏斗图标」")).rejects.toThrow(/列筛选/);
+            expect(aiAct).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 将「筛选项搜索」输入为 fills the filter panel, not the list search",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <span class="susar-input-search">
+             <input class="susar-input" id="list-search" placeholder="请输入名称" />
+           </span>
+           <div class="susar-table-filter-dropdown" id="filter-panel" style="padding:8px">
+             <div class="susar-table-filter-dropdown-search">
+               <input id="filter-search" placeholder="在筛选项中搜索" />
+             </div>
+             <label class="susar-checkbox-wrapper"><input type="checkbox" />A10</label>
+             <button type="button">确定</button>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__enter = 0;
+              document.getElementById("filter-search")?.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") window.__enter += 1;
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("在「在筛选项中搜索」输入「A10」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.locator("#filter-search").inputValue()).toBe("A10");
+            expect(await page.locator("#list-search").inputValue()).toBe("");
+            expect(await page.evaluate("window.__enter")).toBe(0);
+            await ui.act("将「筛选项搜索」清空");
+            expect(await page.locator("#filter-search").inputValue()).toBe("");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 将「筛选项搜索」输入为 throws if the filter panel is closed",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <span class="susar-input-search">
+             <input class="susar-input" placeholder="请输入名称" />
+           </span>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act("将「筛选项搜索」输入为「A10」"),
+            ).rejects.toThrow(/列筛选/);
+            expect(aiAct).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「导出类型」列筛选 still opens when the trigger looks open but the panel is gone",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table-container">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th>
+                     <span class="susar-table-column-title">导出类型</span>
+                     <span role="button" class="susar-table-filter-trigger susar-dropdown-open susar-table-filter-trigger-active" id="type-filter" aria-expanded="true" title="筛选" style="display:inline-block;width:16px;height:16px"></span>
+                   </th>
+                 </tr>
+               </thead>
+             </table>
+           </div>
+           <div class="susar-dropdown">
+             <div class="susar-table-filter-dropdown" id="filter-panel" style="display:none;padding:8px">
+               <label class="susar-checkbox-wrapper"><input type="checkbox" />月度存档</label>
+               <div class="susar-table-filter-dropdown-btns">
+                 <button type="button">确定</button>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__type = 0;
+              const trigger = document.getElementById("type-filter");
+              const panel = document.getElementById("filter-panel");
+              trigger?.addEventListener("click", () => {
+                window.__type += 1;
+                if (panel) panel.style.display = "block";
+              });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「导出类型」列筛选");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.evaluate("window.__type")).toBe(1);
+            await ui.act("勾选「月度存档」");
+            expect(ui.getLastExec()?.strategy).toBe("checkbox");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「导出类型」列筛选 throws on two tables, does not fall back to VL",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table-container">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th>
+                     <span class="susar-table-column-title">导出类型</span>
+                     <span class="susar-table-filter-trigger" style="display:inline-block;width:16px;height:16px"></span>
+                   </th>
+                 </tr>
+               </thead>
+             </table>
+           </div>
+           <div class="susar-table-container">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th>
+                     <span class="susar-table-column-title">导出类型</span>
+                     <span class="susar-table-filter-trigger" style="display:inline-block;width:16px;height:16px"></span>
+                   </th>
+                 </tr>
+               </thead>
+             </table>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(ui.act("点击「导出类型」列筛选")).rejects.toThrow(
+              /多个/,
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert 列表均为 matches exact column values, not substring",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">导出类型</span>
+                         <span class="susar-table-filter-trigger" title="筛选"></span>
+                       </th>
+                     </tr>
+                   </thead>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">周度存档</td>
+                     </tr>
+                     <tr class="susar-table-row">
+                       <td class="susar-table-cell">月度存档</td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            const aiAssert = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert }),
+            );
+            await ui.assert({
+              instruction:
+                "列表「导出类型」均为「周度存档」或「月度存档」",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("list-filter");
+            await page.evaluate(`(() => {
+              const cell = document.querySelector(".susar-table-body td");
+              if (cell) cell.textContent = "年度存档";
+            })()`);
+            await expect(
+              ui.assert({
+                instruction:
+                  "列表「导出类型」均为「周度存档」或「月度存档」",
+              }),
+            ).rejects.toThrow(/年度存档/);
+            expect(aiAssert).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
       "assert 列表第一行 reads the header cell, not the second row",
       async () => {
         await withHtml(
@@ -2248,6 +2761,100 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
             });
             expect(aiAssert).not.toHaveBeenCalled();
             expect(ui.getLastExec()?.strategy).toBe("first-row");
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "assert row-cell 加 1 uses the pre-click snapshot, not a form field",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell"><span class="susar-table-column-title">名称</span></th>
+                       <th class="susar-table-cell"><span class="susar-table-column-title">任务列表</span></th>
+                       <th class="susar-table-cell"><span class="susar-table-column-title">操作</span></th>
+                     </tr>
+                   </thead>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row" data-row-key="week">
+                       <td class="susar-table-cell">自动化测试-周度</td>
+                       <td class="susar-table-cell">9</td>
+                       <td class="susar-table-cell"></td>
+                     </tr>
+                     <tr class="susar-table-row" data-row-key="month">
+                       <td class="susar-table-cell">自动化测试-月度</td>
+                       <td class="susar-table-cell" id="month-count">0</td>
+                       <td class="susar-table-cell">
+                         <button type="button" class="susar-btn" id="plus"
+                           aria-label="新增导出任务" style="width:16px;height:16px"></button>
+                       </td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              document.getElementById("plus")?.addEventListener("click", () => {
+                const cell = document.getElementById("month-count");
+                if (cell) cell.textContent = String(Number(cell.textContent || "0") + 1);
+              });
+            })()`);
+            const aiAssert = vi.fn(async () => undefined);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAssert, aiAct }),
+            );
+            await expect(
+              ui.assert({
+                instruction:
+                  "「名称」为「自动化测试-月度」的任务列表数字加1",
+              }),
+            ).rejects.toThrow(/没有上一次/);
+            expect(aiAssert).not.toHaveBeenCalled();
+            await ui.assert({
+              instruction: "「名称」为「自动化测试-月度」的「任务列表」为 0",
+            });
+            expect(ui.getLastExec()?.strategy).toBe("row-cell");
+            await ui.act(
+              "点击「名称」为「自动化测试-月度」的「新增导出任务」",
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+            await ui.assert({
+              instruction: "「名称」为「自动化测试-月度」的「任务列表」加 1",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("row-cell");
+            await page.evaluate(`(() => {
+              const toast = document.createElement("div");
+              toast.className = "susar-message-notice";
+              toast.textContent = "保存成功";
+              document.body.appendChild(toast);
+            })()`);
+            await ui.act(
+              "点击「名称」为「自动化测试-月度」的「新增导出任务」",
+            );
+            await ui.assert({
+              instruction:
+                "弹窗关闭，提示「保存成功」，「名称」为「自动化测试-月度」的任务列表数字加1",
+            });
+            expect(aiAssert).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("row-cell");
           },
         );
       },
@@ -2543,6 +3150,294 @@ describe.skipIf(!process.env.BAA_PW_BROWSER && !canLaunch)(
                 fields: [{ name: "类型", value: "按项目生成中心任务" }],
               }),
             ).rejects.toThrow(/实际为「\(空\)」/);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「名称」为「…」的「删除」 clicks that row, not the first",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table">
+             <div class="susar-table-container">
+               <div class="susar-table-header">
+                 <table>
+                   <thead class="susar-table-thead">
+                     <tr>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">名称</span>
+                       </th>
+                       <th class="susar-table-cell">
+                         <span class="susar-table-column-title">操作</span>
+                       </th>
+                     </tr>
+                   </thead>
+                 </table>
+               </div>
+               <div class="susar-table-body">
+                 <table>
+                   <tbody class="susar-table-tbody">
+                     <tr class="susar-table-row">
+                       <td>自动化测试-周度-副本</td>
+                       <td>
+                         <button type="button" class="susar-btn susar-btn-icon-only" id="del-copy" aria-label="删除" style="width:16px;height:16px"></button>
+                       </td>
+                     </tr>
+                     <tr class="susar-table-row">
+                       <td>自动化测试-周度</td>
+                       <td>
+                         <button type="button" class="susar-btn susar-btn-icon-only" id="del-week" aria-label="删除" style="width:16px;height:16px"></button>
+                         <button type="button" class="susar-btn susar-btn-icon-only" id="dl-week" title="下载" style="width:16px;height:16px"></button>
+                       </td>
+                     </tr>
+                   </tbody>
+                 </table>
+               </div>
+             </div>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__delCopy = 0;
+              window.__delWeek = 0;
+              window.__dlWeek = 0;
+              document.getElementById("del-copy")?.addEventListener("click", () => { window.__delCopy += 1; });
+              document.getElementById("del-week")?.addEventListener("click", () => { window.__delWeek += 1; });
+              document.getElementById("dl-week")?.addEventListener("click", () => { window.__dlWeek += 1; });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act("点击「名称」为「自动化测试-周度」的「删除」");
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("row-action");
+            expect(await page.evaluate("window.__delWeek")).toBe(1);
+            expect(await page.evaluate("window.__delCopy")).toBe(0);
+            expect(await page.evaluate("window.__dlWeek")).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act row-action clicks a Tooltip-only icon after hover",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table-container">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th><span class="susar-table-column-title">名称</span></th>
+                   <th><span class="susar-table-column-title">操作</span></th>
+                 </tr>
+               </thead>
+               <tbody class="susar-table-tbody">
+                 <tr class="susar-table-row">
+                   <td>自动化测试-周度</td>
+                   <td>
+                     <button type="button" class="susar-btn susar-btn-icon-only" id="edit" style="display:inline-block;width:24px;height:24px"></button>
+                     <button type="button" class="susar-btn susar-btn-icon-only" id="plus" style="display:inline-block;width:24px;height:24px"></button>
+                     <button type="button" class="susar-btn susar-btn-icon-only" id="del" style="display:inline-block;width:24px;height:24px"></button>
+                   </td>
+                 </tr>
+               </tbody>
+             </table>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__del = 0;
+              window.__edit = 0;
+              window.__plus = 0;
+              const tipFor = (el, title) => {
+                let tip = document.getElementById("baa-tip");
+                if (!tip) {
+                  tip = document.createElement("div");
+                  tip.id = "baa-tip";
+                  tip.className = "susar-tooltip";
+                  tip.innerHTML = '<div class="susar-tooltip-inner" style="width:96px;height:20px"></div>';
+                  document.body.appendChild(tip);
+                }
+                const inner = tip.querySelector(".susar-tooltip-inner");
+                if (inner) inner.textContent = title;
+                const r = el.getBoundingClientRect();
+                tip.style.cssText =
+                  "display:block;position:absolute;width:96px;height:20px;left:" +
+                  Math.max(0, r.left + r.width / 2 - 48) + "px;top:" +
+                  Math.max(0, r.top - 24) + "px";
+                el.setAttribute("aria-describedby", "baa-tip");
+              };
+              const hide = (el) => {
+                const tip = document.getElementById("baa-tip");
+                if (tip) tip.style.display = "none";
+                el?.removeAttribute("aria-describedby");
+              };
+              const bind = (id, title, key) => {
+                const el = document.getElementById(id);
+                el?.addEventListener("mouseenter", () => tipFor(el, title));
+                el?.addEventListener("mouseleave", () => hide(el));
+                el?.addEventListener("click", () => { window[key] += 1; });
+              };
+              bind("edit", "编辑", "__edit");
+              bind("plus", "新增导出任务", "__plus");
+              bind("del", "删除", "__del");
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "点击「名称」为「自动化测试-周度」的「新增导出任务」",
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(await page.evaluate("window.__plus")).toBe(1);
+            expect(await page.evaluate("window.__edit")).toBe(0);
+            expect(await page.evaluate("window.__del")).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act row-action merges fixed-column clone rows of the same key",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table-container" id="main">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th><span class="susar-table-column-title">名称</span></th>
+                   <th><span class="susar-table-column-title">操作</span></th>
+                 </tr>
+               </thead>
+               <tbody class="susar-table-tbody">
+                 <tr class="susar-table-row" data-row-key="week">
+                   <td style="width:120px;height:32px">自动化测试-周度</td>
+                   <td class="susar-table-cell" style="width:80px;height:32px">
+                     <button type="button" id="plus-main" aria-label="新增导出任务" style="width:16px;height:16px"></button>
+                   </td>
+                 </tr>
+               </tbody>
+             </table>
+           </div>
+           <div class="susar-table-container" id="fixed">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th><span class="susar-table-column-title">名称</span></th>
+                   <th><span class="susar-table-column-title">操作</span></th>
+                 </tr>
+               </thead>
+               <tbody class="susar-table-tbody">
+                 <tr class="susar-table-row" data-row-key="week">
+                   <td style="width:120px;height:32px">自动化测试-周度</td>
+                   <td class="susar-table-cell-fix-right" style="width:80px;height:32px">
+                     <button type="button" id="plus-fixed" aria-label="新增导出任务" style="width:16px;height:16px"></button>
+                   </td>
+                 </tr>
+               </tbody>
+             </table>
+           </div>`,
+          async (page) => {
+            await page.evaluate(`(() => {
+              window.__main = 0;
+              window.__fixed = 0;
+              document.getElementById("plus-main")?.addEventListener("click", () => { window.__main += 1; });
+              document.getElementById("plus-fixed")?.addEventListener("click", () => { window.__fixed += 1; });
+            })()`);
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await ui.act(
+              "点击「名称」为「自动化测试-周度」的「新增导出任务」",
+            );
+            expect(aiAct).not.toHaveBeenCalled();
+            expect(ui.getLastExec()?.strategy).toBe("row-action");
+            expect(await page.evaluate("window.__fixed")).toBe(1);
+            expect(await page.evaluate("window.__main")).toBe(0);
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act row-action throws on two matching rows, does not fall back to VL",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <div class="susar-table-container">
+             <table>
+               <thead class="susar-table-thead">
+                 <tr>
+                   <th><span class="susar-table-column-title">名称</span></th>
+                   <th><span class="susar-table-column-title">操作</span></th>
+                 </tr>
+               </thead>
+               <tbody class="susar-table-tbody">
+                 <tr class="susar-table-row">
+                   <td>自动化测试-周度</td>
+                   <td>
+                     <button type="button" aria-label="删除" style="width:16px;height:16px"></button>
+                   </td>
+                 </tr>
+                 <tr class="susar-table-row">
+                   <td>自动化测试-周度</td>
+                   <td>
+                     <button type="button" aria-label="删除" style="width:16px;height:16px"></button>
+                   </td>
+                 </tr>
+               </tbody>
+             </table>
+           </div>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(
+              ui.act("点击「名称」为「自动化测试-周度」的「删除」"),
+            ).rejects.toThrow(/多行/);
+            expect(aiAct).not.toHaveBeenCalled();
+          },
+        );
+      },
+      30_000,
+    );
+
+    it(
+      "act 点击「删除」 hints at column-value row action",
+      async () => {
+        await withHtml(
+          `<!doctype html>
+           <button type="button">删除</button>
+           <button type="button">删除</button>`,
+          async (page) => {
+            const aiAct = vi.fn(async () => undefined);
+            const ui = makeDriver(
+              page,
+              "playwright_first",
+              stubAgent({ aiAct }),
+            );
+            await expect(ui.act("点击「删除」")).rejects.toThrow(
+              /点击「名称」为/,
+            );
+            expect(aiAct).not.toHaveBeenCalled();
           },
         );
       },

@@ -631,9 +631,29 @@ textarea {
 }
 
 .runs-step-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
   font-size: 0.75rem;
   font-weight: 650;
   color: var(--ink-2);
+}
+
+.badge.backend {
+  font-size: 0.66rem;
+  padding: 0.06rem 0.38rem;
+}
+
+.runs-item-exec,
+.wb-exec-counts,
+.runs-exec-counts {
+  font-variant-numeric: tabular-nums;
+}
+
+.report-none {
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .runs-step-summary {
@@ -1004,6 +1024,11 @@ pre {
   color: var(--ink);
 }
 
+.assets-dialog.is-wide {
+  width: max(720px, min(calc(100vw - 2.5rem), 1440px));
+  max-height: min(94vh, 980px);
+}
+
 .assets-dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
 }
@@ -1065,6 +1090,89 @@ pre {
 .assets-dialog .settings-toast,
 .assets-dialog .assets-warnings {
   margin: 0.55rem 1rem 0;
+}
+
+.compile-status {
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.compile-status.is-source_updated {
+  color: #b45309;
+}
+.compile-toolbar,
+.compile-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.compile-banner {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+}
+.compile-banner p {
+  margin: 0;
+  flex: 1 1 16rem;
+}
+.compile-banner-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.compile-source {
+  margin: 0 0 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  padding: 0.4rem 0.65rem;
+}
+.compile-source-steps {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.2rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.compile-source-pre {
+  max-height: 12rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+.compile-source-steps {
+  margin: 0.4rem 0 0.6rem;
+  padding-left: 1.2rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.compile-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+.compile-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.compile-cell {
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.compile-cell textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 0.8rem;
+}
+.compile-toggle-exec {
+  margin-bottom: 0.5rem;
 }
 
 .assets-head {
@@ -1358,6 +1466,13 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  padding-bottom: 2.75rem;
+}
+
+.assets-step-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
 }
 
 .assets-step {
@@ -1368,6 +1483,76 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  transition: border-color 0.16s ease-out, box-shadow 0.16s ease-out;
+}
+
+.assets-step.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.assets-step-insert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  position: relative;
+}
+
+.assets-step-insert-toggle {
+  height: var(--btn-h-sm);
+  min-height: var(--btn-h-sm);
+  padding: 0 0.7rem;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.assets-step-insert-toggle:hover,
+.assets-step-insert-toggle[aria-expanded="true"] {
+  background: #cfe0fc;
+  border-style: solid;
+}
+
+.assets-step-insert-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 10.25rem;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.assets-step-insert-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  height: var(--btn-h);
+  min-height: var(--btn-h);
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.assets-step-insert-menu button:hover,
+.assets-step-insert-menu button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assets-step {
+    transition: none;
+  }
 }
 
 .assets-step-bar {
@@ -1417,6 +1602,27 @@ pre {
   background: linear-gradient(180deg, #eff6ff 0%, var(--surface) 40%);
 }
 
+.field-hint {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.assets-scroll-advanced {
+  margin-top: 0.1rem;
+}
+
+.assets-scroll-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.82rem;
+  user-select: none;
+}
+
+.assets-scroll-advanced .assets-form-grid {
+  margin-top: 0.45rem;
+  margin-bottom: 0;
+}
+
 .assets-step-tag {
   font-size: 0.72rem;
   font-weight: 600;
@@ -1424,7 +1630,31 @@ pre {
   background: var(--accent-soft);
   border-radius: 999px;
   padding: 0.1rem 0.45rem;
+}
+
+.assets-step-exec {
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
   margin-right: auto;
+}
+
+.assets-step-exec.is-playwright {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.assets-step-exec.is-midscene {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+
+.assets-step-exec.is-mixed {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: none;
 }
 
 .assets-import-modes {
@@ -1755,6 +1985,21 @@ pre {
   color: #dbeafe;
 }
 
+.btn-run.danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.btn-run.danger:hover:not(:disabled) {
+  border-color: #f87171;
+  background: #fee2e2;
+}
+
+.btn-run.danger .btn-run-kicker {
+  color: #b91c1c;
+}
+
 .btn-icon {
   width: var(--btn-h-lg);
   min-width: var(--btn-h-lg);
@@ -1868,6 +2113,11 @@ pre {
 
 .status-word.running {
   color: var(--accent);
+  font-weight: 650;
+}
+
+.status-word.paused {
+  color: #b45309;
   font-weight: 650;
 }
 
@@ -2249,6 +2499,17 @@ pre {
 .status-chip.running {
   background: var(--accent-soft);
   color: var(--accent-ink);
+}
+
+.status-chip.aborted,
+.status-chip.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.status-word.aborted {
+  color: var(--danger);
+  font-weight: 650;
 }
 
 .fail-card-body {

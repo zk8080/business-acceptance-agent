@@ -1,9 +1,11 @@
 import type {
+  AssertDomParams,
   AssertParams,
   InputParams,
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiStepExecMeta,
   WaitParams,
 } from "@baa/ports";
 
@@ -11,6 +13,7 @@ export interface UiTools {
   act(instruction: string): Promise<void>;
   input(params: InputParams): Promise<void>;
   assert(params: AssertParams): Promise<void>;
+  assertDom(params: AssertDomParams): Promise<void>;
   query(params: QueryParams): Promise<string | null>;
   wait(params: WaitParams): Promise<void>;
   scroll(params: ScrollParams): Promise<void>;
@@ -20,6 +23,7 @@ export interface UiTools {
   getReportPath(): string | null;
   /** Resolved driver mode label for logs / workbench. */
   readonly driverMode: string;
+  getLastExec?(): UiStepExecMeta | null;
 }
 
 export function createUiTools(
@@ -31,6 +35,7 @@ export function createUiTools(
     act: (instruction) => driver.act(instruction),
     input: (params) => driver.input(params),
     assert: (params) => driver.assert(params),
+    assertDom: (params) => driver.assertDom(params),
     query: (params) => driver.query(params),
     wait: (params) => driver.wait(params),
     scroll: (params) => driver.scroll(params),
@@ -40,5 +45,6 @@ export function createUiTools(
       return driver.getReportPath?.() ?? null;
     },
     getReportPath: () => driver.getReportPath?.() ?? null,
+    getLastExec: () => driver.getLastExec?.() ?? null,
   };
 }

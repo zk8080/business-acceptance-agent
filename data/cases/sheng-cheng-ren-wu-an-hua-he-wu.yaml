@@ -1,0 +1,42 @@
+id: sheng-cheng-ren-wu-an-hua-he-wu
+name: 生成任务 · 按化合物生成中心任务
+preconditions:
+  - session.ready
+  - 已打开源报告列表，能看到「生成任务」按钮
+  - 源报告列表存在可生成任务的记录
+steps:
+  - act: 点击「生成任务」
+  - assert: 「类型」可见
+  - act: 将类型选择为「按化合物生成中心任务」
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 化合物
+        - 个例任务分发时间
+        - 生成任务的项目
+        - 生成任务的中心
+        - 汇总文件要求
+      mustHide:
+        - 项目
+      fields:
+        - name: 类型
+          value: 按化合物生成中心任务
+  - act: 将「化合物」选择为「A1」和「A10」
+  - act: 在弹窗中操作「生成任务的项目」选择框：打开选项并明确选择试验编号 212358
+  - act: 将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10（开始早于结束）
+  - act: 在弹窗中操作「生成任务的中心」选择框：打开选项并明确选择中心编号258083
+  - assertDom:
+      mustShow:
+        - 生成任务的中心名称
+      fields:
+        - name: 生成任务的中心名称
+          disabled: true
+  - scroll:
+      target: 弹窗表单区域
+      direction: down
+      until: 汇总文件要求
+  - act: 在「汇总文件要求」中勾选「邮件」
+  - act: 在弹窗中操作「接收方角色」选择框：打开选项并选择「主要研究者」
+  - act: 点击「保存」
+  - assert: 「保存」消失
+  - assert: 「生成任务」可见

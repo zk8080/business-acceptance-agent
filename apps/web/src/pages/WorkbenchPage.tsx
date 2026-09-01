@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BaaApiError } from "@baa/api-client";
 import { api } from "../api/client";
+import { formatExecCounts, visualReport } from "../exec-display";
 
 type Workbench = Awaited<ReturnType<typeof api.getWorkbench>>;
 type WorkbenchCase = Workbench["cases"][number];
@@ -9,10 +10,22 @@ type LatestCase = NonNullable<Workbench["latestRun"]>["cases"][number];
 
 function statusDotClass(status?: string | null): string {
   if (status === "passed") return "dot ok";
-  if (status === "failed") return "dot bad";
+  if (status === "failed" || status === "aborted" || status === "error") {
+    return "dot bad";
+  }
   if (status === "running") return "dot run";
   if (status === "skipped") return "dot muted";
   return "dot idle";
+}
+
+function statusWord(status?: string | null): string {
+  if (status === "passed") return "通过";
+  if (status === "failed") return "失败";
+  if (status === "aborted") return "中止";
+  if (status === "running") return "执行中";
+  if (status === "paused") return "已暂停";
+  if (status === "skipped") return "跳过";
+  return status || "—";
 }
 
 function formatMs(ms?: number | null): string {
@@ -61,11 +74,18 @@ function Sparkline({ history }: { history?: string[] }) {
 function FailureCard({
   rc,
   runReportUrl,
+  vlCalls,
 }: {
   rc: LatestCase;
   runReportUrl?: string | null;
+  vlCalls?: number;
 }) {
-  const report = rc.reportUrl ?? runReportUrl;
+  const report = visualReport(
+    Boolean(rc.reportUrl ?? runReportUrl),
+    rc.reportUrl ?? runReportUrl ?? null,
+    vlCalls,
+    { missingLabel: "暂无报告" },
+  );
   const failed = rc.status === "failed";
   return (
     <article
@@ -79,7 +99,7 @@ function FailureCard({
         </div>
         <div className="fail-card-meta">
           <time>{formatMs(rc.durationMs)}</time>
-          <span className={`status-chip ${rc.status}`}>{rc.status}</span>
+          <span className={`status-chip ${rc.status}`}>{statusWord(rc.status)}</span>
         </div>
       </header>
 
@@ -98,12 +118,17 @@ function FailureCard({
             </p>
           </div>
           <footer className="fail-actions">
-            {report ? (
-              <a className="link-btn" href={report} target="_blank" rel="noreferrer">
+            {report.kind === "link" ? (
+              <a
+                className="link-btn"
+                href={report.href}
+                target="_blank"
+                rel="noreferrer"
+              >
                 打开报告
               </a>
             ) : (
-              <span className="link-btn disabled">暂无报告</span>
+              <span className="link-btn disabled">{report.text}</span>
             )}
             {rc.evidenceUrl ? (
               <a
@@ -147,6 +172,12 @@ function CaseRow({
       <div className="case-item-body">
         <div className="case-item-top">
           <span className="case-item-name">{c.name}</span>
+          {c.compileStatus === "uncompiled" ||
+          c.compileStatus === "source_updated" ? (
+            <span className="compile-status is-source_updated">
+              {c.compileStatus === "uncompiled" ? "未编译" : "来源已更新"}
+            </span>
+          ) : null}
           <span className={priorityClass(c.priority)}>
             {(c.priority ?? "p1").toUpperCase()}
           </span>
@@ -285,9 +316,43 @@ export function WorkbenchPage() {
       ? session.reason || "CDP 未连接"
       : !session.ready
         ? session.reason || "会话未 ready"
-        : data?.busy
-          ? `执行中（job ${data.busyJobId}）`
-          : null;
+        : data?.aborting
+          ? `正在中止（当前步骤结束后停下）`
+          : data?.paused
+          ? `已暂停（当前步骤跑完后停下）。点「继续」接着跑，或点「中止」结束本次运行。`
+          : data?.busy
+            ? `执行中（job ${data.busyJobId}）`
+            : null;
+
+  async function pauseRun() {
+    try {
+      await api.pauseExecute();
+      setActionMsg("已请求暂停：当前步骤结束后停下");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "暂停失败");
+    }
+  }
+
+  async function resumeRun() {
+    try {
+      await api.resumeExecute();
+      setActionMsg("已继续执行");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "继续失败");
+    }
+  }
+
+  async function abortRun() {
+    try {
+      await api.abortExecute();
+      setActionMsg("已请求中止：当前步骤结束后结束本次运行");
+      void refresh();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "中止失败");
+    }
+  }
 
   const groups = data?.groups?.length
     ? data.groups
@@ -359,7 +424,13 @@ export function WorkbenchPage() {
             data.driverMode === "midscene" ? (
               <span className="pill bad">Midscene 未配置</span>
             ) : null}
-            {data?.busy ? <span className="pill warn pulse">执行中</span> : null}
+            {data?.aborting ? (
+              <span className="pill bad">正在中止</span>
+            ) : data?.paused ? (
+              <span className="pill warn">已暂停</span>
+            ) : data?.busy ? (
+              <span className="pill warn pulse">执行中</span>
+            ) : null}
           </div>
         </div>
 
@@ -403,6 +474,39 @@ export function WorkbenchPage() {
             <span className="btn-run-kicker">Full</span>
             跑全量
           </button>
+          {data?.busy && !data.paused && !data.aborting ? (
+            <button
+              type="button"
+              className="btn-run"
+              title="当前步骤跑完后暂停，不中断正在调用的视觉模型"
+              onClick={() => void pauseRun()}
+            >
+              <span className="btn-run-kicker">Pause</span>
+              暂停
+            </button>
+          ) : null}
+          {data?.paused && !data.aborting ? (
+            <button
+              type="button"
+              className="btn-run solid"
+              title="从下一步继续"
+              onClick={() => void resumeRun()}
+            >
+              <span className="btn-run-kicker">Resume</span>
+              继续
+            </button>
+          ) : null}
+          {data?.busy && !data.aborting ? (
+            <button
+              type="button"
+              className="btn-run danger"
+              title="当前步骤跑完后中止本次运行，不再继续后续步骤"
+              onClick={() => void abortRun()}
+            >
+              <span className="btn-run-kicker">Stop</span>
+              中止
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-icon"
@@ -507,26 +611,57 @@ export function WorkbenchPage() {
                 <p className="wb-round-sub">
                   {data.latestRun.targetLabel}
                   <span className="sep">·</span>
-                  <span className={`status-word ${data.latestRun.status}`}>
-                    {data.latestRun.status}
+                  <span
+                    className={`status-word ${data.paused ? "paused" : data.latestRun.status}`}
+                  >
+                    {statusWord(data.paused ? "paused" : data.latestRun.status)}
                   </span>
                   <span className="sep">·</span>
                   {formatMs(data.latestRun.durationMs)}
+                  {formatExecCounts(
+                    data.latestRun.vlCalls,
+                    data.latestRun.stepBackendCounts,
+                  ) ? (
+                    <>
+                      <span className="sep">·</span>
+                      <span className="wb-exec-counts">
+                        {formatExecCounts(
+                          data.latestRun.vlCalls,
+                          data.latestRun.stepBackendCounts,
+                        )}
+                      </span>
+                    </>
+                  ) : null}
                 </p>
               ) : (
                 <p className="wb-round-sub">尚无运行记录</p>
               )}
             </div>
-            {data?.latestRun?.reportUrl ? (
-              <a
-                className="link-btn"
-                href={data.latestRun.reportUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                本轮报告
-              </a>
-            ) : null}
+            {data?.latestRun
+              ? (() => {
+                  const report = visualReport(
+                    Boolean(data.latestRun.reportUrl),
+                    data.latestRun.reportUrl ?? null,
+                    data.latestRun.vlCalls,
+                    { missingLabel: "暂无报告" },
+                  );
+                  if (report.kind === "link") {
+                    return (
+                      <a
+                        className="link-btn"
+                        href={report.href}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        本轮报告
+                      </a>
+                    );
+                  }
+                  return (
+                    <span className="muted report-none">{report.text}</span>
+                  );
+                })()
+              : null}
           </div>
 
           {data?.latestRun ? (
@@ -584,6 +719,7 @@ export function WorkbenchPage() {
                     key={`${rc.caseId ?? rc.slug}-${idx}`}
                     rc={rc}
                     runReportUrl={data.latestRun?.reportUrl}
+                    vlCalls={data.latestRun?.vlCalls}
                   />
                 ))}
               </div>

@@ -2,7 +2,9 @@ node_modules/
 .turbo/
 dist/
 *.tsbuildinfo
-/data/
+/data/*
+!/data/cases/
+!/data/cases/*.yaml
 .env
 .env.*
 !.env.example

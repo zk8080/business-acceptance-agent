@@ -10,6 +10,12 @@ export {
 export { DomainError } from "./errors.js";
 export { createJobWorker, type JobWorker } from "./job-worker.js";
 export {
+  createRunControl,
+  ExecuteAborted,
+  isExecuteAborted,
+  type RunControl,
+} from "./run-control.js";
+export {
   runExecuteJob,
   type ExecutePipelineDeps,
   type ExecuteJobPayload,

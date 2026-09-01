@@ -1,4 +1,4 @@
-import type { CaseYaml } from "@baa/schema";
+import { isExecuteAborted, type CaseYaml } from "@baa/schema";
 import type { UiTools } from "@baa/tools";
 import {
   verifyCase,
@@ -16,16 +16,17 @@ export interface SuiteCaseInput {
 export interface VerifySuiteCaseEvent {
   caseIndex: number;
   caseSlug: string;
-  status: "running" | "passed" | "failed" | "skipped";
+  status: "running" | "passed" | "failed" | "skipped" | "aborted";
   errorMessage?: string;
   result?: VerifyCaseResult;
 }
 
 export interface VerifySuiteResult {
   passed: boolean;
+  aborted?: boolean;
   caseResults: {
     caseSlug: string;
-    status: "passed" | "failed" | "skipped";
+    status: "passed" | "failed" | "skipped" | "aborted";
     errorMessage?: string;
     result?: VerifyCaseResult;
   }[];
@@ -40,9 +41,11 @@ export async function verifySuite(options: {
     caseIndex: number,
     event: VerifyCaseStepEvent,
   ) => Promise<void> | void;
+  beforeStep?: () => Promise<void> | void;
 }): Promise<VerifySuiteResult> {
   const caseResults: VerifySuiteResult["caseResults"] = [];
   let stopRest = false;
+  let aborted = false;
   let allPassed = true;
 
   for (let i = 0; i < options.cases.length; i++) {
@@ -58,17 +61,22 @@ export async function verifySuite(options: {
       continue;
     }
 
-    await options.onCase?.({
-      caseIndex: i,
-      caseSlug: c.slug,
-      status: "running",
-    });
-
+    let caseStarted = false;
     try {
+      await options.beforeStep?.();
+      caseStarted = true;
+
+      await options.onCase?.({
+        caseIndex: i,
+        caseSlug: c.slug,
+        status: "running",
+      });
+
       const result = await verifyCase({
         ui: options.ui,
         yamlBody: c.yamlBody,
         onStep: (event) => options.onStep?.(i, event),
+        beforeStep: options.beforeStep,
       });
 
       if (result.passed) {
@@ -101,6 +109,19 @@ export async function verifySuite(options: {
     } catch (err) {
       allPassed = false;
       const errorMessage = err instanceof Error ? err.message : String(err);
+      if (isExecuteAborted(err)) {
+        aborted = true;
+        stopRest = true;
+        const status = caseStarted ? "aborted" : "skipped";
+        caseResults.push({ caseSlug: c.slug, status, errorMessage });
+        await options.onCase?.({
+          caseIndex: i,
+          caseSlug: c.slug,
+          status,
+          errorMessage,
+        });
+        continue;
+      }
       caseResults.push({
         caseSlug: c.slug,
         status: "failed",
@@ -118,7 +139,7 @@ export async function verifySuite(options: {
     }
   }
 
-  return { passed: allPassed, caseResults };
+  return { passed: allPassed, aborted, caseResults };
 }
 
 export type { CaseYaml };

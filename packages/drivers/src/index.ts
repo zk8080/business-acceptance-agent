@@ -22,6 +22,11 @@ export {
   type MidsceneUiDriverOptions,
 } from "./ui/midscene-ui-driver.js";
 export {
+  parseUiExecPolicy,
+  STAGE_DEFAULT,
+} from "./ui/exec-policy.js";
+export type { UiExecPolicy } from "./ui/exec-policy.js";
+export {
   isMidsceneConfigured,
   maskApiKey as maskMidsceneApiKey,
   midsceneModelConfigBag,
@@ -29,3 +34,4 @@ export {
   type MidsceneConfig,
   type StoredMidsceneSettings,
 } from "./ui/midscene-config.js";
+export { probeMidsceneEndpoint } from "./ui/midscene-probe.js";

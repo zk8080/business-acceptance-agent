@@ -53,4 +53,64 @@ steps:
     if (!result.ok) return;
     expect(stepTypeOf(result.data.steps[1]!)).toBe("scroll");
   });
+
+  it("parses assertDom step", () => {
+    const result = parseCaseYaml(`
+id: with-dom
+name: DOM 显隐
+steps:
+  - act: 打开弹窗
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 项目
+      mustHide:
+        - 化合物
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(stepTypeOf(result.data.steps[1]!)).toBe("assertDom");
+  });
+
+  it("parses assertDom fields value and disabled", () => {
+    const result = parseCaseYaml(`
+id: with-dom-field
+name: 只读默认值
+steps:
+  - assertDom:
+      scope: 生成任务
+      fields:
+        - name: 生成任务类型
+          value: 汇总分发
+          disabled: true
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const step = result.data.steps[0];
+    expect(step && "assertDom" in step && step.assertDom.fields?.[0]).toEqual({
+      name: "生成任务类型",
+      value: "汇总分发",
+      disabled: true,
+    });
+  });
+
+  it("parses assertDom fields.error", () => {
+    const result = parseCaseYaml(`
+id: with-dom-error
+name: 必填红框
+steps:
+  - assertDom:
+      scope: 生成任务
+      fields:
+        - name: 项目
+          error: true
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const step = result.data.steps[0];
+    expect(step && "assertDom" in step && step.assertDom.fields?.[0]).toEqual({
+      name: "项目",
+      error: true,
+    });
+  });
 });

@@ -6,6 +6,7 @@ import { resolveJiraConfig } from "./config.js";
 import { unwrapFieldText } from "./field-unwrap.js";
 import {
   normalizeJiraIssue,
+  normalizedToForm,
   normalizedToYamlBody,
   suggestedSlugFromKey,
 } from "./normalize.js";
@@ -86,5 +87,38 @@ describe("normalizeJiraIssue", () => {
     expect(() =>
       normalizeJiraIssue(issueSample as JiraIssue, [], cfg),
     ).toThrow(/无可用测试步骤/);
+  });
+
+  it("promotes 向下滚动直到… into kind=scroll", () => {
+    const n = normalizeJiraIssue(
+      issueSample as JiraIssue,
+      [
+        {
+          ID: 1,
+          step: "打开新建弹窗",
+          expectedResult: "弹窗出现",
+          sequenceNumber: 1,
+        },
+        {
+          ID: 2,
+          step: "在弹窗表单区域向下滚动直到合同编号可见",
+          expectedResult: "",
+          sequenceNumber: 2,
+        },
+      ],
+      cfg,
+    );
+    const form = normalizedToForm(n, suggestedSlugFromKey(n.key));
+    const scroll = form.steps.find((s) => s.kind === "scroll");
+    expect(scroll).toBeTruthy();
+    expect(scroll?.scrollUntil).toMatch(/合同编号/);
+    expect(scroll?.scrollTarget).toMatch(/弹窗/);
+
+    const yaml = normalizedToYamlBody(n, suggestedSlugFromKey(n.key));
+    expect(yaml).toContain("scroll:");
+    expect(yaml).toMatch(/until:\s*合同编号/);
+    expect(yaml).not.toMatch(/act:.*滚动直到/);
+    expect(n.warnings.some((w) => /已识别为滚动步骤/.test(w))).toBe(true);
+    expect(n.warnings.some((w) => w.includes("没有期望结果"))).toBe(false);
   });
 });

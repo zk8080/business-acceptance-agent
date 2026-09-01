@@ -1,16 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ulid } from "ulid";
-import type {
-  CaseRepo,
-  JobRepo,
-  RunRepo,
-  SettingsRepo,
-  SuiteRepo,
+import {
+  parseUiExecPolicy,
+  type CaseRepo,
+  type JobRepo,
+  type RunRepo,
+  type SettingsRepo,
+  type SuiteRepo,
 } from "@baa/ports";
 import { parseCaseYaml } from "@baa/schema";
 import { sessionReady, verifySuite } from "@baa/skills";
 import type { BrowserTools, UiTools } from "@baa/tools";
+import type { RunControl } from "./run-control.js";
 
 export interface ResolveUiOptions {
   runId?: string;
@@ -26,6 +28,7 @@ export interface ExecutePipelineDeps {
   /** Resolve UI tools per job (supports runtime ui_driver_mode). */
   resolveUi: (opts?: ResolveUiOptions) => Promise<UiTools>;
   artifactsDir: string;
+  runControl?: RunControl;
 }
 
 export interface ExecuteJobPayload {
@@ -288,12 +291,21 @@ export async function runExecuteJob(
 
   console.log(`[baa] execute run=${run.id} driver=${ui.driverMode}`);
 
+  const execPolicy = parseUiExecPolicy(await deps.settings.get("ui_exec_policy"));
+  const stepBackendCounts = {
+    playwright: 0,
+    midscene: 0,
+    playwright_then_midscene: 0,
+  };
+  let vlCalls = 0;
+
   let suiteResult;
   try {
     suiteResult = await verifySuite({
       ui,
       cases: resolved.cases,
       onCaseFail: resolved.onCaseFail,
+      beforeStep: () => deps.runControl?.waitIfPaused(jobId),
       onCase: async (event) => {
         const runCaseId = runCaseIds[event.caseIndex];
         if (!runCaseId) return;
@@ -316,6 +328,12 @@ export async function runExecuteJob(
         } else if (event.status === "skipped") {
           await deps.runs.updateRunCase(runCaseId, {
             status: "skipped",
+            finishedAt: nowIso(),
+          });
+        } else if (event.status === "aborted") {
+          await deps.runs.updateRunCase(runCaseId, {
+            status: "aborted",
+            errorMessage: event.errorMessage ?? "用户中止",
             finishedAt: nowIso(),
           });
         }
@@ -358,21 +376,40 @@ export async function runExecuteJob(
           }
         }
 
+        if (event.exec) {
+          stepBackendCounts[event.exec.backend] += 1;
+          vlCalls += event.exec.modelCalls;
+          console.log(
+            `[baa] step case=${caseIndex} pos=${event.position} type=${event.stepType} backend=${event.exec.backend} modelCalls=${event.exec.modelCalls} strategy=${event.exec.strategy ?? ""}`,
+          );
+        }
+
+        const payload = {
+          ...event.payload,
+          ...(event.exec ? { _exec: event.exec } : {}),
+        };
+
         await deps.runs.updateRunStep(stepId, {
           status: event.status,
           errorMessage: event.errorMessage ?? null,
           durationMs: event.durationMs ?? null,
           evidencePath,
           finishedAt: nowIso(),
+          stepPayloadJson: JSON.stringify(payload),
         });
       },
     });
   } finally {
+    deps.runControl?.clear(jobId);
     try {
       await ui.finalize();
     } catch {
       /* ignore finalize errors */
     }
+  }
+
+  if (suiteResult.aborted) {
+    await deps.runs.abortRun(run.id, "用户中止");
   }
 
   const runCases = await deps.runs.listRunCases(run.id);
@@ -481,7 +518,16 @@ export async function runExecuteJob(
     cases: caseSummaries,
     driverMode: ui.driverMode,
     reportMidscenePath,
+    execPolicy,
+    vlCalls,
+    stepBackendCounts,
   };
+
+  const runStatus = suiteResult.aborted
+    ? "aborted"
+    : suiteResult.passed
+      ? "passed"
+      : "failed";
 
   const { artifactsPath, reportSummaryPath } = writeRunJson(
     deps.artifactsDir,
@@ -489,7 +535,7 @@ export async function runExecuteJob(
     {
       runId: run.id,
       jobId,
-      status: suiteResult.passed ? "passed" : "failed",
+      status: runStatus,
       target: resolved.targetSnapshot,
       session: session.status,
       driverMode: ui.driverMode,
@@ -499,13 +545,29 @@ export async function runExecuteJob(
   );
 
   await deps.runs.update(run.id, {
-    status: suiteResult.passed ? "passed" : "failed",
+    status: runStatus,
     summaryJson: JSON.stringify(summary),
     artifactsPath,
     reportSummaryPath,
     reportMidscenePath,
     finishedAt: nowIso(),
   });
+
+  if (suiteResult.aborted) {
+    await deps.jobs.transition(jobId, "running", "aborted", {
+      errorCode: "EXECUTE_ABORTED",
+      errorMessage: "用户中止",
+      resultJson: JSON.stringify({
+        runId: run.id,
+        passed: false,
+        aborted: true,
+        driverMode: ui.driverMode,
+        reportMidscenePath,
+      }),
+      finishedAt: nowIso(),
+    });
+    return;
+  }
 
   await deps.jobs.transition(jobId, "running", "succeeded", {
     resultJson: JSON.stringify({

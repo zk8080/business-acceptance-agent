@@ -1,0 +1,60 @@
+id: sheng-cheng-ren-wu-an-xiang-mu
+name: 生成任务 · 按项目生成中心任务
+preconditions:
+  - session.ready
+  - 已打开源报告列表，能看到「生成任务」按钮
+  - 源报告列表存在可生成任务的记录
+steps:
+  - act: 点击「生成任务」
+  - assert: 「类型」可见
+  - act: 在弹框中将类型选择为「按项目生成中心任务」
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 类型
+        - 项目
+        - 个例任务分发时间
+        - 生成任务的中心
+        - 生成任务的中心名称
+        - 生成任务类型
+        - 汇总文件收件人
+        - 汇总文件要求
+      mustHide:
+        - 化合物
+      fields:
+        - name: 类型
+          value: 按项目生成中心任务
+  - act: 在弹窗中操作「项目」选择框：打开选项并明确选择试验编号 219606
+  - assertDom:
+      scope: 生成任务
+      fields:
+        - name: 项目
+          value: "219606"
+  - act: 将「个例任务分发时间」开始填 2026-07-01、结束填 2026-07-10（开始早于结束）
+  - act: 在弹窗中操作「生成任务的中心」选择框：打开选项并明确选择中心编号271183
+  - assertDom:
+      mustShow:
+        - 生成任务的中心名称
+      fields:
+        - name: 生成任务的中心名称
+          disabled: true
+  - scroll:
+      target: 弹窗表单区域
+      direction: down
+      until: 生成任务类型
+  - assertDom:
+      mustShow:
+        - 生成任务类型
+      fields:
+        - name: 生成任务类型
+          value: 汇总分发
+          disabled: true
+  - scroll:
+      target: 弹窗表单区域
+      direction: down
+      until: 汇总文件要求
+  - act: 在「汇总文件要求」中勾选「邮件」
+  - act: 在弹窗中操作「接收方角色」选择框：打开选项并选择「主要研究者」
+  - act: 点击「保存」
+  - assert: 「保存」消失
+  - assert: 「生成任务」可见

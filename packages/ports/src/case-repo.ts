@@ -17,6 +17,14 @@ export interface CaseRecord {
   summary: string | null;
   /** Workbench group: smoke | layout | theme | business | other | … */
   groupKey: string | null;
+  /** Authoring source YAML. Not the runtime truth (that is yamlBody). */
+  sourceYamlBody: string | null;
+  /** Original paste / 大白话. Independent of sourceYamlBody. */
+  sourcePlainText: string | null;
+  /** sha256 hex of canonicalizeFormBody(source). */
+  sourceFingerprint: string | null;
+  /** sourceFingerprint at last accepted compile; null = uncompiled / reset. */
+  compiledFromFingerprint: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -34,6 +42,10 @@ export interface CreateCaseInput {
   priority?: CasePriority;
   summary?: string | null;
   groupKey?: string | null;
+  sourceYamlBody?: string | null;
+  sourcePlainText?: string | null;
+  sourceFingerprint?: string | null;
+  compiledFromFingerprint?: string | null;
 }
 
 export interface UpdateCaseInput {
@@ -47,6 +59,11 @@ export interface UpdateCaseInput {
   priority?: CasePriority;
   summary?: string | null;
   groupKey?: string | null;
+  /** undefined = leave; null = clear */
+  sourceYamlBody?: string | null;
+  sourcePlainText?: string | null;
+  sourceFingerprint?: string | null;
+  compiledFromFingerprint?: string | null;
 }
 
 export interface ListCasesQuery {

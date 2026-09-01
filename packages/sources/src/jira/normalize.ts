@@ -3,6 +3,10 @@ import {
   formToCaseYaml,
   isEmptyExpected,
   looksLikePrecondition,
+  looksLikeScrollAction,
+  promoteFieldStateAsserts,
+  promoteQuotedClicks,
+  promoteScrollSteps,
   type CaseFormModel,
   type CaseFormStep,
 } from "@baa/schema";
@@ -143,7 +147,12 @@ export function normalizeJiraIssue(
       action,
       expected: isEmptyExpected(expected) ? "" : expected,
     });
-    if (isEmptyExpected(expected) && action && !looksLikePrecondition(action)) {
+    if (
+      isEmptyExpected(expected) &&
+      action &&
+      !looksLikePrecondition(action) &&
+      !looksLikeScrollAction(action)
+    ) {
       warnings.push(`步骤「${action.slice(0, 20)}」没有期望结果，将只生成操作步`);
     }
   }
@@ -178,15 +187,20 @@ export function normalizedToForm(
 ): CaseFormModel {
   const steps: CaseFormStep[] = n.steps.map((s) => ({
     key: newKey(),
+    kind: "step",
     action: s.action,
     expected: s.expected,
   }));
-  return {
+  const form: CaseFormModel = {
     name: n.name,
     slug,
     preconditions: n.preconditions,
     steps,
   };
+  promoteScrollSteps(form, n.warnings);
+  promoteQuotedClicks(form, n.warnings);
+  promoteFieldStateAsserts(form, n.warnings);
+  return form;
 }
 
 /** Build YAML with source meta; slug becomes YAML id. */

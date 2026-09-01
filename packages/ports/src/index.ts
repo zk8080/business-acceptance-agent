@@ -36,10 +36,16 @@ export type {
   SessionStatusResult,
 } from "./session.js";
 export type {
+  AssertDomField,
+  AssertDomParams,
   AssertParams,
   InputParams,
   QueryParams,
   ScrollParams,
   UiDriver,
+  UiExecBackend,
+  UiStepExecMeta,
   WaitParams,
 } from "./ui-driver.js";
+export { parseUiExecPolicy, STAGE_DEFAULT } from "./exec-policy.js";
+export type { UiExecPolicy } from "./exec-policy.js";

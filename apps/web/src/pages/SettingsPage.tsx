@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { BaaApiError } from "@baa/api-client";
 import { api } from "../api/client";
 
 type UiDriverMode = "midscene" | "noop" | "stub";
+type UiExecPolicySelect = "follow_default" | "playwright_first" | "midscene_only";
 type SettingsTab = "session" | "midscene" | "generator" | "jira";
 
 const TABS: { id: SettingsTab; label: string; desc: string }[] = [
   { id: "session", label: "会话与执行", desc: "CDP、业务页、Driver、Suite" },
   { id: "midscene", label: "Midscene", desc: "真 UI 执行模型" },
-  { id: "generator", label: "生成模型", desc: "用例 LLM 生成" },
+  { id: "generator", label: "生成模型", desc: "规范句转换与步骤编译" },
   { id: "jira", label: "Jira", desc: "测试用例导入" },
 ];
 
@@ -41,6 +43,11 @@ export function SettingsPage() {
   const [titleIncludes, setTitleIncludes] = useState("");
   const [onCaseFail, setOnCaseFail] = useState<"continue" | "stop">("continue");
   const [uiDriverMode, setUiDriverMode] = useState<UiDriverMode>("midscene");
+  const [uiExecPolicy, setUiExecPolicy] =
+    useState<UiExecPolicySelect>("follow_default");
+  const [effectiveExecPolicy, setEffectiveExecPolicy] = useState<
+    "playwright_first" | "midscene_only"
+  >("playwright_first");
   const [appDisplayName, setAppDisplayName] = useState("业务验收");
 
   const [generatorBaseUrl, setGeneratorBaseUrl] = useState(
@@ -75,6 +82,8 @@ export function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [testingGenerator, setTestingGenerator] = useState(false);
+  const [testingMidscene, setTestingMidscene] = useState(false);
   const [settings, setSettings] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -107,6 +116,23 @@ export function SettingsPage() {
           s.ui_driver_mode === "stub"
         ) {
           setUiDriverMode(s.ui_driver_mode);
+        }
+        if (
+          s.ui_exec_policy_set === false ||
+          s.ui_exec_policy_stored === ""
+        ) {
+          setUiExecPolicy("follow_default");
+        } else if (
+          s.ui_exec_policy_stored === "playwright_first" ||
+          s.ui_exec_policy_stored === "midscene_only"
+        ) {
+          setUiExecPolicy(s.ui_exec_policy_stored);
+        }
+        if (
+          s.ui_exec_policy === "playwright_first" ||
+          s.ui_exec_policy === "midscene_only"
+        ) {
+          setEffectiveExecPolicy(s.ui_exec_policy);
         }
         if (typeof s.app_display_name === "string" && s.app_display_name) {
           setAppDisplayName(s.app_display_name);
@@ -166,6 +192,12 @@ export function SettingsPage() {
 
   function applySettingsHints(next: Record<string, unknown>) {
     setSettings(next);
+    if (
+      next.ui_exec_policy === "playwright_first" ||
+      next.ui_exec_policy === "midscene_only"
+    ) {
+      setEffectiveExecPolicy(next.ui_exec_policy);
+    }
     if (typeof next.generator_api_key_hint === "string") {
       setKeyHint(next.generator_api_key_hint);
     } else {
@@ -206,6 +238,8 @@ export function SettingsPage() {
           },
           on_case_fail_default: onCaseFail,
           ui_driver_mode: uiDriverMode,
+          ui_exec_policy:
+            uiExecPolicy === "follow_default" ? "" : uiExecPolicy,
           app_display_name: appDisplayName.trim() || "业务验收",
           smoke_suite_id: smokeSuiteId || "",
           full_suite_id: fullSuiteId || "",
@@ -288,6 +322,63 @@ export function SettingsPage() {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function testGenerator() {
+    setTestingGenerator(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.testGenerator({
+        base_url: generatorBaseUrl.trim() || undefined,
+        model: generatorModel.trim() || undefined,
+        api_key: generatorApiKey.trim() || undefined,
+      });
+      const ms = result.latency_ms;
+      const model = result.model ? `模型 ${result.model}` : "生成模型";
+      setMessage(
+        `连通正常（${model}，${ms}ms）。回复：${result.reply_preview}`,
+      );
+    } catch (err) {
+      const text =
+        err instanceof BaaApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "测试失败";
+      setError(text);
+    } finally {
+      setTestingGenerator(false);
+    }
+  }
+
+  async function testMidscene() {
+    setTestingMidscene(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.testMidscene({
+        base_url: midsceneBaseUrl.trim() || undefined,
+        model: midsceneModel.trim() || undefined,
+        family: midsceneFamily.trim() || undefined,
+        api_key: midsceneApiKey.trim() || undefined,
+      });
+      const model = result.model ? `模型 ${result.model}` : "Midscene";
+      const family = result.family ? `，family ${result.family}` : "";
+      setMessage(
+        `连通正常（${model}${family}，${result.latency_ms}ms）。回复：${result.reply_preview}`,
+      );
+    } catch (err) {
+      const text =
+        err instanceof BaaApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "测试失败";
+      setError(text);
+    } finally {
+      setTestingMidscene(false);
     }
   }
 
@@ -440,6 +531,27 @@ export function SettingsPage() {
                 </Field>
               </div>
 
+              <Field label="执行策略">
+                <select
+                  value={uiExecPolicy}
+                  onChange={(e) =>
+                    setUiExecPolicy(e.target.value as UiExecPolicySelect)
+                  }
+                >
+                  <option value="follow_default">
+                    {effectiveExecPolicy === "playwright_first"
+                      ? "跟随产品默认（当前：滚动步骤优先 Playwright）"
+                      : "跟随产品默认（当前：全部 Midscene）"}
+                  </option>
+                  <option value="playwright_first">
+                    滚动步骤优先 Playwright
+                  </option>
+                  <option value="midscene_only">
+                    全部走 Midscene（锁定旧路径）
+                  </option>
+                </select>
+              </Field>
+
               {uiDriverMode === "noop" ? (
                 <p className="settings-warn">
                   调试模式：结果不可用于业务验收。
@@ -559,9 +671,17 @@ export function SettingsPage() {
             </div>
             <div className="settings-panel-actions">
               <button
+                type="button"
+                disabled={saving || testingMidscene}
+                title="用当前表单发一句带图的最短补全，不写入设置"
+                onClick={() => void testMidscene()}
+              >
+                {testingMidscene ? "测试中…" : "测试连接"}
+              </button>
+              <button
                 className="primary"
                 type="button"
-                disabled={saving}
+                disabled={saving || testingMidscene}
                 onClick={() => void saveTab("midscene")}
               >
                 {saving && tab === "midscene" ? "保存中…" : "保存本页"}
@@ -578,7 +698,7 @@ export function SettingsPage() {
             aria-labelledby="settings-tab-generator"
           >
             <p className="settings-panel-desc">
-              OpenAI 兼容 Chat Completions，仅用于用例生成，不覆盖 Midscene。
+              用于「AI 转为规范句」和「编译步骤」，不覆盖 Midscene。
               {keyHint ? ` 已存 Key ${keyHint}。` : ""}
               {settings?.generator_source
                 ? ` 来源：${String(settings.generator_source)}。`
@@ -635,9 +755,17 @@ export function SettingsPage() {
             </div>
             <div className="settings-panel-actions">
               <button
+                type="button"
+                disabled={saving || testingGenerator}
+                title="用当前表单发一句最短补全，不写入设置"
+                onClick={() => void testGenerator()}
+              >
+                {testingGenerator ? "测试中…" : "测试连接"}
+              </button>
+              <button
                 className="primary"
                 type="button"
-                disabled={saving}
+                disabled={saving || testingGenerator}
                 onClick={() => void saveTab("generator")}
               >
                 {saving && tab === "generator" ? "保存中…" : "保存本页"}

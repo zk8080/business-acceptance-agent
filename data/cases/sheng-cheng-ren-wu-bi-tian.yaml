@@ -1,0 +1,39 @@
+id: sheng-cheng-ren-wu-bi-tian
+name: 生成任务 · 空保存必填校验
+preconditions:
+  - session.ready
+  - 已打开源报告列表，能看到「生成任务」按钮
+  - 源报告列表存在可生成任务的记录
+  - 空保存用 assertDom 认错误 class（*-form-item-has-error / *-form-item-explain-error），不比对文案、不看整页截图
+steps:
+  - act: 点击「生成任务」
+  - assert: 「类型」可见
+  - act: 在弹框中将类型选择为「按项目生成中心任务」
+  - assertDom:
+      scope: 生成任务
+      mustShow:
+        - 类型
+        - 项目
+        - 个例任务分发时间
+        - 生成任务的中心
+        - 汇总文件要求
+      mustHide:
+        - 化合物
+      fields:
+        - name: 类型
+          value: 按项目生成中心任务
+  - act: 点击「保存」
+  - assertDom:
+      scope: 生成任务
+      fields:
+        - name: 项目
+          error: true
+        - name: 个例任务分发时间
+          error: true
+        - name: 生成任务的中心
+          error: true
+        - name: 汇总文件要求
+          error: true
+  - act: 点击「取消」
+  - assert: 「保存」消失
+  - assert: 「生成任务」可见

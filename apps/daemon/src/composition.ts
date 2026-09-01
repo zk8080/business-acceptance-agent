@@ -3,6 +3,7 @@ import { loadConfig, type BaaConfig } from "@baa/config";
 import {
   createAppServices,
   createJobWorker,
+  createRunControl,
   type AppServices,
   type JobWorker,
 } from "@baa/core";
@@ -20,7 +21,10 @@ import {
   StubUiDriver,
   isMidsceneConfigured,
   launchChromeWithCdp,
+  parseUiExecPolicy,
+  probeMidsceneEndpoint,
   resolveMidsceneConfig,
+  STAGE_DEFAULT,
 } from "@baa/drivers";
 import {
   createOpenAICompatibleClient,
@@ -95,13 +99,20 @@ export async function createDaemonContext(
 
     const runId = opts.runId ?? "adhoc";
     const runDir = path.join(config.artifactsDir, "runs", runId, "midscene");
+    const execPolicy = parseUiExecPolicy(
+      await repos.settings.get("ui_exec_policy"),
+      process.env,
+      STAGE_DEFAULT,
+    );
     const driver = new MidsceneUiDriver({
       getPage: () => session.getActivePage(),
       model: midCfg,
       runDir,
       reportFileName: `run-${runId}`,
+      execPolicy,
     });
 
+    console.log(`[baa] exec policy=${execPolicy}`);
     console.log(
       `[baa] ui driver=midscene model=${midCfg.model} family=${midCfg.family || "(unset)"} source=${midCfg.source} runDir=${runDir}`,
     );
@@ -110,11 +121,62 @@ export async function createDaemonContext(
 
   await seedDefaults(repos);
 
-  const resolveLlm = async () => {
+  const resolveMidscene = async (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    family?: string;
+  }) => {
+    const cfg = resolveMidsceneConfig({
+      baseUrl:
+        overlay?.baseUrl?.trim() ||
+        (await repos.settings.get("midscene_base_url")),
+      apiKey:
+        overlay?.apiKey?.trim() ||
+        (await repos.settings.get("midscene_api_key")),
+      model:
+        overlay?.model?.trim() ||
+        (await repos.settings.get("midscene_model")),
+      family:
+        overlay?.family?.trim() ||
+        (await repos.settings.get("midscene_model_family")),
+    });
+    if (!cfg) {
+      return {
+        configured: false as const,
+        model: null,
+        family: null,
+        source: null,
+        complete: async () => {
+          throw new Error("未配置 Midscene");
+        },
+      };
+    }
+    return {
+      configured: true as const,
+      model: cfg.model,
+      family: cfg.family || null,
+      source: cfg.source,
+      complete: (opts?: { signal?: AbortSignal }) =>
+        probeMidsceneEndpoint(cfg, opts),
+    };
+  };
+
+  const resolveLlm = async (overlay?: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+  }) => {
     const cfg = resolveGeneratorConfig({
-      baseUrl: await repos.settings.get("generator_base_url"),
-      apiKey: await repos.settings.get("generator_api_key"),
-      model: await repos.settings.get("generator_model"),
+      baseUrl:
+        overlay?.baseUrl?.trim() ||
+        (await repos.settings.get("generator_base_url")),
+      apiKey:
+        overlay?.apiKey?.trim() ||
+        (await repos.settings.get("generator_api_key")),
+      model:
+        overlay?.model?.trim() ||
+        (await repos.settings.get("generator_model")),
     });
     return createOpenAICompatibleClient(cfg);
   };
@@ -163,6 +225,8 @@ export async function createDaemonContext(
     );
   }
 
+  const runControl = createRunControl();
+
   const pipelineDeps = {
     settings: repos.settings,
     cases: repos.cases,
@@ -172,6 +236,7 @@ export async function createDaemonContext(
     browser,
     resolveUi,
     artifactsDir: config.artifactsDir,
+    runControl,
   };
 
   const worker = createJobWorker(repos.jobs, pipelineDeps);
@@ -188,7 +253,9 @@ export async function createDaemonContext(
     ),
     artifactsDir: config.artifactsDir,
     worker,
+    runControl,
     resolveLlm,
+    resolveMidscene,
     resolveUi,
     resolveJira,
     resolveJiraConfig: resolveJiraConfigFn,

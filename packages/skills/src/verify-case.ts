@@ -1,3 +1,4 @@
+import type { UiStepExecMeta } from "@baa/ports";
 import {
   parseCaseYaml,
   stepPayloadOf,
@@ -14,6 +15,7 @@ export interface VerifyCaseStepEvent {
   status: "running" | "passed" | "failed";
   errorMessage?: string;
   durationMs?: number;
+  exec?: UiStepExecMeta;
 }
 
 export interface VerifyCaseResult {
@@ -30,6 +32,8 @@ export interface VerifyCaseOptions {
   yamlBody?: string;
   caseYaml?: CaseYaml;
   onStep?: (event: VerifyCaseStepEvent) => Promise<void> | void;
+  /** Park here while the operator has paused the run (between steps). */
+  beforeStep?: () => Promise<void> | void;
 }
 
 async function runStep(ui: UiTools, step: CaseStep): Promise<string | null> {
@@ -43,6 +47,10 @@ async function runStep(ui: UiTools, step: CaseStep): Promise<string | null> {
   }
   if ("assert" in step) {
     await ui.assert({ instruction: step.assert });
+    return null;
+  }
+  if ("assertDom" in step) {
+    await ui.assertDom(step.assertDom);
     return null;
   }
   if ("query" in step) {
@@ -91,6 +99,7 @@ export async function verifyCase(
   const queryResults: Record<string, string | null> = {};
 
   for (let i = 0; i < caseYaml.steps.length; i++) {
+    await options.beforeStep?.();
     const step = caseYaml.steps[i]!;
     const stepType = stepTypeOf(step);
     const payload = stepPayloadOf(step);
@@ -114,6 +123,7 @@ export async function verifyCase(
         payload,
         status: "passed",
         durationMs: Date.now() - started,
+        exec: options.ui.getLastExec?.() ?? undefined,
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -124,6 +134,7 @@ export async function verifyCase(
         status: "failed",
         errorMessage,
         durationMs: Date.now() - started,
+        exec: options.ui.getLastExec?.() ?? undefined,
       });
       return {
         passed: false,

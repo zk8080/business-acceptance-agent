@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import {
+  formatExecCounts,
+  visualReport,
+  type StepBackendCounts,
+} from "../exec-display";
+
+type UiExecBackend = "playwright" | "midscene" | "playwright_then_midscene";
 
 type RunItem = {
   id: string;
@@ -13,6 +20,8 @@ type RunItem = {
   durationMs: number | null;
   hasMidsceneReport: boolean;
   reportUrl: string | null;
+  vlCalls?: number;
+  stepBackendCounts?: StepBackendCounts;
   stats: {
     total: number;
     passed: number;
@@ -44,6 +53,8 @@ type RunDetail = {
     skipped: number;
   };
   driverMode: string | null;
+  vlCalls?: number;
+  stepBackendCounts?: StepBackendCounts;
   cases: {
     id: string;
     caseSlug: string;
@@ -66,9 +77,18 @@ type RunDetail = {
       errorMessage: string | null;
       durationMs: number | null;
       evidenceUrl: string | null;
+      backend?: UiExecBackend;
+      modelCalls?: number;
+      strategy?: string;
     }[];
   }[];
 };
+
+function backendBadgeLabel(backend: UiExecBackend): string {
+  if (backend === "playwright") return "PW";
+  if (backend === "midscene") return "Midscene";
+  return "混合";
+}
 
 function formatMs(ms?: number | null): string {
   if (ms == null) return "—";
@@ -182,18 +202,44 @@ export function RunsPage() {
                             : ""}
                         </>
                       ) : null}
+                      {formatExecCounts(r.vlCalls, r.stepBackendCounts) ? (
+                        <>
+                          <span className="sep">·</span>
+                          <span className="runs-item-exec">
+                            {formatExecCounts(r.vlCalls, r.stepBackendCounts)}
+                          </span>
+                        </>
+                      ) : null}
                     </div>
-                    {r.reportUrl ? (
-                      <a
-                        className="runs-item-report"
-                        href={r.reportUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {r.hasMidsceneReport ? "Midscene 报告" : "打开报告"}
-                      </a>
-                    ) : null}
+                    {(() => {
+                      const report = visualReport(
+                        r.hasMidsceneReport,
+                        r.reportUrl,
+                        r.vlCalls,
+                        { hideWhenUnknown: true },
+                      );
+                      if (report.kind === "link") {
+                        return (
+                          <a
+                            className="runs-item-report"
+                            href={report.href}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            Midscene 报告
+                          </a>
+                        );
+                      }
+                      if (report.kind === "none") {
+                        return (
+                          <span className="runs-item-report report-none">
+                            {report.text}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </button>
                 </li>
               ))}
@@ -225,6 +271,17 @@ export function RunsPage() {
                         driver={detail.driverMode}
                       </>
                     ) : null}
+                    {formatExecCounts(detail.vlCalls, detail.stepBackendCounts) ? (
+                      <>
+                        <span className="sep">·</span>
+                        <span className="runs-exec-counts">
+                          {formatExecCounts(
+                            detail.vlCalls,
+                            detail.stepBackendCounts,
+                          )}
+                        </span>
+                      </>
+                    ) : null}
                   </p>
                   {detail.sessionSummary ? (
                     <p className="muted runs-session">
@@ -233,20 +290,26 @@ export function RunsPage() {
                   ) : null}
                 </div>
                 <div className="runs-detail-actions">
-                  {detail.reportUrl ? (
-                    <a
-                      className="link-btn"
-                      href={detail.reportUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {detail.hasMidsceneReport
-                        ? "打开 Midscene 报告"
-                        : "打开报告"}
-                    </a>
-                  ) : (
-                    <span className="muted">本轮无报告文件</span>
-                  )}
+                  {(() => {
+                    const report = visualReport(
+                      detail.hasMidsceneReport,
+                      detail.reportUrl,
+                      detail.vlCalls,
+                    );
+                    if (report.kind === "link") {
+                      return (
+                        <a
+                          className="link-btn"
+                          href={report.href}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {report.label}
+                        </a>
+                      );
+                    }
+                    return <span className="muted">{report.text}</span>;
+                  })()}
                   <button
                     type="button"
                     className="btn-ghost"
@@ -306,15 +369,31 @@ export function RunsPage() {
                           </div>
                         ) : null}
                         <div className="runs-case-links">
-                          {detail.reportUrl ? (
-                            <a
-                              href={detail.reportUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              报告
-                            </a>
-                          ) : null}
+                          {(() => {
+                            const report = visualReport(
+                              detail.hasMidsceneReport,
+                              detail.reportUrl,
+                              detail.vlCalls,
+                              { hideWhenUnknown: true },
+                            );
+                            if (report.kind === "link") {
+                              return (
+                                <a
+                                  href={report.href}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Midscene 报告
+                                </a>
+                              );
+                            }
+                            if (report.kind === "none") {
+                              return (
+                                <span className="muted">{report.text}</span>
+                              );
+                            }
+                            return null;
+                          })()}
                           {c.evidenceUrl ? (
                             <a
                               href={c.evidenceUrl}
@@ -342,6 +421,11 @@ export function RunsPage() {
                           </span>
                           <span className="runs-step-type">
                             {s.stepTypeLabel}
+                            {s.backend ? (
+                              <span className="badge muted backend">
+                                {backendBadgeLabel(s.backend)}
+                              </span>
+                            ) : null}
                           </span>
                           <span className="runs-step-summary">{s.summary}</span>
                           <span className="muted">{formatMs(s.durationMs)}</span>

@@ -22,6 +22,40 @@ const AssertStepSchema = z.object({
   assert: z.string().min(1),
 });
 
+/**
+ * DOM visibility assert — not limited to viewport screenshot.
+ * Labels matched exactly (after normalize); 「项目」≠「生成任务的项目」.
+ */
+export const AssertDomFieldSchema = z.object({
+  name: z.string().min(1),
+  value: z.string().min(1).optional(),
+  disabled: z.boolean().optional(),
+  readonly: z.boolean().optional(),
+  /** true/false — `*-form-item-has-error` / `*-form-item-explain-error` only; not copy. */
+  error: z.boolean().optional(),
+  /** true/false — `*-form-item-required` on the label, not 必填 copy / error class. */
+  required: z.boolean().optional(),
+});
+
+const AssertDomStepSchema = z.object({
+  assertDom: z
+    .object({
+      /** Dialog / panel hint, e.g. 生成任务 */
+      scope: z.string().min(1).optional(),
+      mustShow: z.array(z.string().min(1)).optional(),
+      mustHide: z.array(z.string().min(1)).optional(),
+      /** Value / disabled / readonly — DOM, never vision. */
+      fields: z.array(AssertDomFieldSchema).optional(),
+    })
+    .refine(
+      (v) =>
+        (v.mustShow && v.mustShow.length > 0) ||
+        (v.mustHide && v.mustHide.length > 0) ||
+        (v.fields && v.fields.length > 0),
+      { message: "assertDom 需要 mustShow、mustHide 或 fields 至少一个非空" },
+    ),
+});
+
 const QueryStepSchema = z.object({
   query: z.object({
     name: z.string().min(1),
@@ -69,6 +103,7 @@ export const CaseStepSchema = z.union([
   ActStepSchema,
   InputStepSchema,
   AssertStepSchema,
+  AssertDomStepSchema,
   QueryStepSchema,
   WaitStepSchema,
   ScrollStepSchema,

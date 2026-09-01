@@ -42,6 +42,7 @@ export function stepTypeOf(step: CaseStep): string {
   if ("act" in step) return "act";
   if ("input" in step) return "input";
   if ("assert" in step) return "assert";
+  if ("assertDom" in step) return "assertDom";
   if ("query" in step) return "query";
   if ("wait" in step) return "wait";
   if ("scroll" in step) return "scroll";
